@@ -1,0 +1,345 @@
+# Westmarra Iron: single source of truth for the demo.
+# Drives: simulator, landing extracts, documents, metric-view comments, Genie instructions, Pages, wikis.
+# All names are fictional. Grades are % unless noted. Tonnes are wet metric tonnes (wmt) unless noted.
+
+company:
+  name: Westmarra Iron Pty Ltd
+  short: Westmarra Iron
+  code: WMI
+  nameplate_mtpa: 62
+  timezone: AWST (UTC+8)
+  production_day: "06:00 to 06:00 AWST; a production day is labelled with the calendar date it starts on"
+  shifts: {day: "06:00-18:00", night: "18:00-06:00"}
+
+time:
+  as_of: 2026-11-30          # last production day with actuals; override with env WMI_AS_OF
+  history_days: 91           # actuals window ends on as_of
+  warmup_days: 21            # simulated before the window, discarded (steady state)
+  forward_days: 14           # scenario horizon after as_of
+  seed: 42
+
+# ---------------------------------------------------------------- sites
+sites:
+  KUR:
+    name: Kurra Downs
+    type: hub
+    rail: {line: mainline, km: 412}
+    rom_mtpa: 25.4
+    pits:
+      KUR-N: {name: Kurra North Pit, share: 0.55, ore_type: HEM}
+      KUR-S: {name: Kurra South Pit, share: 0.45, ore_type: GOE}
+    plant: {id: KUR-CSP, name: Kurra Downs Crushing & Screening Plant, type: dry crush and screen, nameplate_tph: 3300, lump_fraction: 0.20, yield: 1.0}
+    rom_pad_kt: 420
+    product_stockpile_kt: {fines: 270, lump: 90}
+    moisture_pct: 7.4
+  TAL:
+    name: Mt Tallis
+    type: hub
+    rail: {line: mainline, km: 288}
+    rom_mtpa: 17.0
+    pits:
+      TAL-E: {name: Tallis East Ridge Pit, share: 0.6, ore_type: HEM}
+      TAL-W: {name: Tallis West Ridge Pit, share: 0.4, ore_type: HEM}
+    plant: {id: TAL-PP, name: Mt Tallis Processing Plant, type: dry crush and screen, nameplate_tph: 2200, lump_fraction: 0.35, yield: 1.0}
+    rom_pad_kt: 300
+    product_stockpile_kt: {fines: 170, lump: 120}
+    moisture_pct: 5.8
+  BIN:
+    name: Bindarra
+    type: hub
+    rail: {line: bindarra_spur, km: 58}
+    rom_mtpa: 17.2
+    pits:
+      BIN-M: {name: Bindarra Main Pit, share: 1.0, ore_type: GOE}
+    plant: {id: BIN-WBP, name: Bindarra Wet Beneficiation Plant, type: wet beneficiation (scrubbing, jigs, cyclones), nameplate_tph: 2250, lump_fraction: 0.0, yield: 0.82}
+    rom_pad_kt: 320
+    product_stockpile_kt: {fines: 120}
+    moisture_pct: 8.6
+  YEL:
+    name: Yelgan Creek
+    type: satellite
+    rail: {line: bindarra_spur, km: 74}
+    rom_mtpa: 5.4              # ramping: see ramp
+    ramp: {start_factor: 0.70, end_factor: 1.0}
+    pits:
+      YEL-1: {name: Yelgan Creek Pit 1, share: 1.0, ore_type: HSI}
+    plant: {id: YEL-MCP, name: Yelgan Creek Mobile Crushing Plant, type: mobile crush and screen (fines only), nameplate_tph: 560, lump_fraction: 0.0, yield: 1.0}
+    rom_pad_kt: 120
+    product_stockpile_kt: {fines: 60}
+    moisture_pct: 6.9
+  PCA:
+    name: Port Calder
+    type: port
+    rail: {line: mainline, km: 0}
+
+# ---------------------------------------------------------------- geology
+ore_types:
+  HEM: {name: Hematite Ore, description: "Hard, high-grade martite-hematite ore with low LOI. Produces lump and fines."}
+  GOE: {name: Goethite-Rich Ore, description: "Hydrated goethite-hematite ore; higher LOI and P, softer, more fines and clay, wetter."}
+  HSI: {name: High-Silica Ore, description: "Shale- and chert-contaminated ore with elevated SiO2 and Al2O3; lower Fe."}
+
+elements: [Fe, SiO2, Al2O3, P, LOI]
+
+# Product grade by hub (after processing), as measured (truth). Model grades = truth / F1 bias.
+product_grades:
+  KUR: {fines: {Fe: 61.2, SiO2: 3.95, Al2O3: 2.20, P: 0.075, LOI: 6.4}, lump: {Fe: 61.7, SiO2: 3.75, Al2O3: 2.05, P: 0.070, LOI: 6.0}}
+  TAL: {fines: {Fe: 62.8, SiO2: 3.40, Al2O3: 1.70, P: 0.065, LOI: 4.6}, lump: {Fe: 63.1, SiO2: 3.20, Al2O3: 1.60, P: 0.060, LOI: 4.4}}
+  BIN: {fines: {Fe: 58.6, SiO2: 4.90, Al2O3: 2.60, P: 0.095, LOI: 9.0}}
+  YEL: {fines: {Fe: 58.9, SiO2: 7.30, Al2O3: 2.85, P: 0.070, LOI: 6.0}}
+grade_noise_sd: {Fe: 0.25, SiO2: 0.12, Al2O3: 0.06, P: 0.003, LOI: 0.15}
+
+# Block model bias: actual (grade control) / block model. F1 > 1 means the model under-calls.
+f1_bias:
+  KUR: {tonnes: 1.02, Fe: 0.998, SiO2: 1.03, Al2O3: 1.01, P: 1.01, LOI: 1.00}
+  TAL: {tonnes: 1.01, Fe: 1.002, SiO2: 0.99, Al2O3: 1.00, P: 1.00, LOI: 1.00}
+  BIN: {tonnes: 0.97, Fe: 0.995, SiO2: 1.04, Al2O3: 1.02, P: 1.03, LOI: 1.01}
+  YEL: {tonnes: 1.06, Fe: 0.985, SiO2: 1.18, Al2O3: 1.07, P: 1.00, LOI: 1.00}
+
+beneficiation_upgrade:   # BIN wet plant: feed -> product
+  Fe: +2.1
+  SiO2: -1.3
+  Al2O3: -0.5
+  P: -0.012
+  LOI: -0.9
+
+# ---------------------------------------------------------------- mining fleet
+fleet:
+  excavator: {class: 600 t hydraulic excavator, prefix: EX, dig_rate_tph: 3600}
+  truck: {class: 220 t haul truck, prefix: HT, payload_t: 220}
+  per_site:
+    KUR: {excavator: 4, truck: 28}
+    TAL: {excavator: 3, truck: 19}
+    BIN: {excavator: 3, truck: 18}
+    YEL: {excavator: 1, truck: 7}
+  physical_availability: 0.88
+  use_of_availability: 0.84
+  strip_ratio: {KUR: 2.4, TAL: 2.9, BIN: 1.8, YEL: 3.6}
+
+# ---------------------------------------------------------------- rail
+rail:
+  name: Westmarra Railway
+  gauge: standard gauge, single track, heavy haul
+  mainline_km: 412
+  rakes: 6
+  rake_prefix: R
+  cars_per_rake: 236
+  car_payload_t: 120
+  locos_per_rake: 3
+  speed_kmh: {loaded: 52, empty: 64}
+  tlo_load_hours: 3.0
+  tlo_target_t: 28300
+  port_dump_hours: 4.9         # incl. positioning, per train per dumper
+  wanbirri:
+    name: Wanbirri Junction
+    km: 205
+    role: crossing loop, junction for the Bindarra spur, crew changeover depot
+    crew_required_per_shift: 7
+  spur:
+    name: Bindarra Spur
+    from_km: 205
+    length_km: 74
+    single_occupancy: true      # one train on the spur at a time
+  sections:
+    - {id: S1, from: "Port Calder Yard", to: "Calder Junction", km: [0, 28]}
+    - {id: S2, from: "Calder Junction", to: "Mulga Loop", km: [28, 62]}
+    - {id: S3, from: "Mulga Loop", to: "Spinifex Loop", km: [62, 95]}
+    - {id: S4, from: "Spinifex Loop", to: "Ghost Gum Loop", km: [95, 128]}
+    - {id: S5, from: "Ghost Gum Loop", to: "Coolibah Loop", km: [128, 160]}
+    - {id: S6, from: "Coolibah Loop", to: "Wanbirri Junction", km: [160, 205]}
+    - {id: S7, from: "Wanbirri Junction", to: "Wattle Loop", km: [205, 238]}
+    - {id: S8, from: "Wattle Loop", to: "Ironstone Loop", km: [238, 270]}
+    - {id: S9, from: "Ironstone Loop", to: "Mt Tallis", km: [270, 288]}
+    - {id: S10, from: "Mt Tallis", to: "Red Hill Loop", km: [288, 320]}
+    - {id: S11, from: "Red Hill Loop", to: "Snappy Gum Loop", km: [320, 352]}
+    - {id: S12, from: "Snappy Gum Loop", to: "Corella Loop", km: [352, 384]}
+    - {id: S13, from: "Corella Loop", to: "Kurra Downs", km: [384, 412]}
+    - {id: SP1, from: "Wanbirri Junction", to: "Bindarra", km: [0, 58], line: bindarra_spur}
+    - {id: SP2, from: "Bindarra", to: "Yelgan Creek", km: [58, 74], line: bindarra_spur}
+  planned_trains_per_day: {KUR: 2.5, TAL: 1.7, BIN: 1.6, YEL: 0.8}
+  tal_lump_share: 0.4
+  kur_lump_share: 0.2
+  delay_causes:
+    CRX: Crossing / meet wait
+    CRW: Crew changeover or crew shortage
+    POS: Track possession
+    SIG: Signal or communications fault
+    LOC: Locomotive or wagon fault
+    TLO: Waiting at train load-out (no product or load-out fault)
+    PRT: Waiting at port (car dumper queue or outage)
+    SPR: Spur occupied (single-train spur)
+    WX: Weather (heat speed restrictions, rain)
+
+# ---------------------------------------------------------------- port
+port:
+  name: Port Calder
+  car_dumpers: {CD1: {rate_tph: 7500}, CD2: {rate_tph: 7500}}
+  stackers: [SK1, SK2, SK3]
+  reclaimers: [RC1, RC2]
+  berths: {B1: {shiploader: SL1}, B2: {shiploader: SL2}}
+  shiploader_tph: 8000
+  stockyard_kt: {WMF: 560, BBF: 300, WML: 400}
+  min_days_of_cover: 3.0
+  tide: {period_h: 12.42, window_h: 2.0, draft_limited_classes: [Newcastlemax]}
+
+# ---------------------------------------------------------------- products
+products:
+  WMF:
+    name: Westmarra Fines
+    type: fines
+    spec: {Fe_target: 61.0, Fe_min: 60.5, SiO2_max: 4.5, Al2O3_max: 2.4, P_max: 0.085, LOI_typ: 6.2, moisture_typ: 7.5}
+    recipe: {KUR: 0.64, TAL: 0.24, YEL: 0.06, BIN: 0.06}
+    premium_usd: -1.50
+  WML:
+    name: Westmarra Lump
+    type: lump
+    spec: {Fe_target: 62.3, Fe_min: 61.8, SiO2_max: 3.8, Al2O3_max: 2.0, P_max: 0.075, LOI_typ: 5.0, moisture_typ: 4.5}
+    recipe: {TAL: 0.70, KUR: 0.30}
+    premium_usd: 11.50
+  BBF:
+    name: Bindarra Blend Fines
+    type: fines
+    spec: {Fe_target: 58.0, Fe_min: 57.5, SiO2_max: 5.8, Al2O3_max: 3.0, P_max: 0.10, LOI_typ: 8.8, moisture_typ: 8.5}
+    recipe: {BIN: 0.85, YEL: 0.15}
+    premium_usd: -9.00
+  WMG:
+    name: Westmarra Mid-Grade Fines
+    type: fines
+    status: proposed (not yet sold)
+    spec: {Fe_target: 59.5, Fe_min: 59.0, SiO2_max: 6.0, Al2O3_max: 2.9, P_max: 0.09, LOI_typ: 6.5, moisture_typ: 7.5}
+    recipe: {YEL: 0.45, KUR: 0.35, BIN: 0.20}
+    premium_usd: -5.50
+
+# Blend recipe override (the story): WMF built with more YEL/BIN while Kurra is short.
+blend_overrides:
+  - {product: WMF, start_day: 69, end_day: 79, recipe: {KUR: 0.44, TAL: 0.18, YEL: 0.22, BIN: 0.16},
+     reason: "Kurra Downs deliveries down after storm; increase Yelgan and Bindarra share to complete WMF stacks for nominated laycans"}
+yel_ramp_in_wmf: {start_share: 0.05, end_share: 0.07}   # baseline creep across the window
+
+# ---------------------------------------------------------------- customers + contracts
+customers:
+  HCS: {name: Huaxin Coastal Steel, country: China, mill: "integrated BF-BOF, 18 Mtpa crude steel", products: [WMF, WML]}
+  JIS: {name: Jiangbei Iron & Steel, country: China, mill: "integrated BF-BOF, 11 Mtpa", products: [WMF, BBF]}
+  NMG: {name: Nanhai Metallurgical Group, country: China, mill: "integrated, sinter-heavy, 9 Mtpa", products: [BBF, WMF]}
+  SSW: {name: Setouchi Steel Works, country: Japan, mill: "integrated BF-BOF, 8 Mtpa, tight silica limits for sinter", products: [WMF, WML]}
+  HBS: {name: Hanbit Steel, country: South Korea, mill: "integrated BF-BOF, 6 Mtpa", products: [WML, WMF]}
+
+contracts:
+  default:
+    basis: "Load-port assay at Port Calder is final for pricing and penalties. Buyer may request an umpire assay within 30 days; discharge-port results are for information only."
+    laytime_rate_t_per_day: 100000
+    nor_turn_time_h: 6
+    penalties:
+      SiO2: {threshold: 4.5, usd_per_dmt_per_pct: 1.50, reject: 5.5}
+      Al2O3: {threshold: 2.5, usd_per_dmt_per_pct: 2.00, reject: 3.2}
+      P: {threshold: 0.09, usd_per_dmt_per_0_01: 0.75, reject: 0.12}
+  SSW:
+    note: "Setouchi has the tightest silica terms in the book"
+    penalties:
+      SiO2: {threshold: 4.5, usd_per_dmt_per_pct: 3.00, reject: 5.2}
+      Al2O3: {threshold: 2.4, usd_per_dmt_per_pct: 2.50, reject: 3.0}
+      P: {threshold: 0.085, usd_per_dmt_per_0_01: 1.00, reject: 0.11}
+  product_specific_thresholds:
+    BBF: {SiO2: 5.8, Al2O3: 3.0, P: 0.10}
+    WML: {SiO2: 3.8, Al2O3: 2.0, P: 0.075}
+
+market:
+  index_name: Westmarra Reference CFR 62% Fe Fines Index (synthetic)
+  index_start_usd: 103.5
+  index_daily_sd: 0.9
+  freight_usd_per_wmt: {China: 9.8, Japan: 11.2, "South Korea": 10.6}
+  fe_unit_adjust_usd_per_pct: 1.40
+
+shipping:
+  vessel_classes:
+    Capesize: {dwt: [176000, 182000], cargo_t: [168000, 178000], demurrage_usd_per_day: 27500, share: 0.6}
+    Newcastlemax: {dwt: [203000, 210000], cargo_t: [196000, 205000], demurrage_usd_per_day: 31000, share: 0.4}
+  despatch_ratio: 0.5
+  name_prefixes: [Cape, Ocean, Pacific, Star, Golden, Southern, Coral, Iron, Sea, Red]
+  name_suffixes: [Banksia, Kestrel, Brolga, Jarrah, Karri, Wattle, Corella, Osprey, Quandong, Galah, Bilby, Numbat, Marri, Tuart, Boab, Saltbush]
+
+costs:
+  mining_usd_per_t: {KUR: 6.80, TAL: 7.40, BIN: 8.10, YEL: 9.60}
+  processing_usd_per_t: {KUR: 2.10, TAL: 2.30, BIN: 5.80, YEL: 3.20}
+  rail_usd_per_tkm: 0.021
+  port_usd_per_t: 1.90
+  rake_lease_usd_per_day: 36000
+  crew_backfill_usd_per_shift: 2400
+
+# ---------------------------------------------------------------- planted events (day index from window start, hours AWST)
+events:
+  - id: EV-POS-S6
+    type: possession
+    section: S6
+    title: S6 re-sleepering possession (Coolibah Loop to Wanbirri Junction)
+    planned_start: {day: 41, hour: 6}
+    planned_hours: 36
+    actual_hours: 72
+    overrun_reason: "Ballast train failure and late delivery of replacement sleepers"
+  - id: EV-R05
+    type: rake_fault
+    rake: R05
+    title: R05 lead locomotive traction motor failure (no spare motor on site; replacement air-freighted from Perth)
+    start: {day: 42, hour: 14}
+    hours: 192
+  - id: EV-CD2
+    type: dumper_outage
+    asset: CD2
+    title: CD2 car dumper gearbox failure
+    start: {day: 56, hour: 8}
+    hours: 82
+  - id: EV-STORM-KUR
+    type: weather
+    site: KUR
+    title: Severe thunderstorm over Kurra Downs and Mt Tallis (85 mm in 36 h at Kurra Downs)
+    start: {day: 69, hour: 15}
+    days: 7
+    rain_mm: 85
+    plant_tph_factor: 0.74
+    mining_factor: 0.70
+    moisture_add_pct: 2.4
+    tlo_extra_hours: 1.5
+    tlo_underload: 0.06
+    washout: {section: S9, start_offset_h: 6, hours: 44, title: "S9 track washout between Ironstone Loop and Mt Tallis (cuts Mt Tallis and Kurra Downs)"}
+  - id: EV-CLAIM-SSW
+    type: customer_claim
+    customer: SSW
+    title: Setouchi Steel Works quality claim letter
+    day: 87
+planned_possessions:   # routine, from the Q4 possession plan
+  - {section: S3, day: 17, hour: 6, hours: 12}
+  - {section: S10, day: 30, hour: 6, hours: 10}
+  - {section: S6, day: 41, hour: 6, hours: 36}
+  - {section: SP1, day: 63, hour: 6, hours: 12}
+  - {section: S12, day: 76, hour: 6, hours: 10}
+  - {section: S2, day: 88, hour: 6, hours: 8}
+forward_maintenance:   # after as_of (forward day index, 0 = day after as_of)
+  - {asset: CD1, type: dumper_maintenance, day: 7, hour: 6, hours: 12}
+  - {section: S5, type: possession, day: 9, hour: 6, hours: 10}
+
+crew:
+  depot: Wanbirri Junction
+  drivers_required_per_shift: 7
+  day_rostered_mean: 6.9
+  night_rostered_mean: 5.5
+  night_delay_prob_per_missing: 0.16
+  delay_hours: [1.5, 4.0]
+
+# ---------------------------------------------------------------- people (fictional) for documents
+people:
+  planners: [Priya Raman, Tom Gallagher, Mei Lin Ho]
+  train_control_superintendent: Dale Whitford
+  integrated_ops_manager: Sarah Okafor
+  port_superintendent: Ben Castellano
+  marketing_manager: Hamish Leckie
+  geology_superintendent: Anjali Desai
+  customer_contacts:
+    SSW: {name: Kenji Morimoto, title: General Manager Raw Materials Procurement}
+
+# ---------------------------------------------------------------- scenarios
+rail_scenarios:
+  BASE: {name: Base Schedule, description: "Current dispatch rules, 7 rakes, night crew shortfall continues, S5 possession on forward day 9, CD1 maintenance forward day 7."}
+  RAKE7: {name: Leased 7th Rake, description: "Lease one additional rake (3 locos + 236 cars) from forward day 1.", rakes: 7, lease: true}
+  DAYSPUR: {name: Day-Shift Spur Running, description: "Time Bindarra and Yelgan trains so they pass Wanbirri in day shift, avoiding night crew changeover delays; backfill 2 night drivers.", crew_backfill_drivers: 2, spur_day_only: true}
+  SYNC: {name: Synchronised Shutdown, description: "Move the S5 possession to coincide with CD1 maintenance on forward day 7, so the line and the dumper are down together.", move_possession_to_cd1: true}
+  PULSE: {name: Pulse Schedule, description: "Fixed-headway dispatch from port every 3.6 hours regardless of rake readiness, to smooth the TLO and port queues.", headway_h: 3.6}
+  COVER: {name: Cover-Priority Dispatch, description: "Send each ready rake to the hub supplying the product with the lowest port days of cover.", cover_priority: true}

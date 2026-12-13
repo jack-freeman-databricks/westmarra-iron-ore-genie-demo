@@ -1,0 +1,1226 @@
+# Westmarra Iron: catalog metadata (single source for UC table/column comments, synonyms, keys, expectations, domain tags).
+# Consumers: pipeline codegen (silver/gold DDL with comments + SDP expectations), tagging, wikis, Genie instructions, Pages.
+# Conventions used in every comment:
+#   - Production Day = 06:00 to 06:00 AWST, labelled with the calendar date it starts on (column production_date).
+#   - Timestamps are local AWST (UTC+8) without a time zone.
+#   - Tonnes are wet metric tonnes (wmt) unless the column says dry (dmt). See Page "Wet vs Dry Tonnes".
+#   - Grades (Fe, SiO2, Al2O3, P, LOI) are % by mass on a dry basis. Aggregate grades must be tonnage-weighted (Page "Tonnage-Weighted Grade").
+#   - Lineage spine: cargo_id <- port_stack_id <- train_trip_id <- tlo_event_id <- mine_stockpile_lot_id <- dig_block_id; plan_id links facts to the 24h IOP Plan of Record.
+version: 1
+conventions:
+  production_day: "06:00 to 06:00 AWST, labelled with the calendar date it starts on"
+  timestamps: "AWST (UTC+8), stored without time zone"
+  tonnes: "wet metric tonnes (wmt) unless the column name or comment says dry (dmt)"
+  grades: "% by mass, dry basis; aggregate with tonnage weighting"
+  lineage: "cargo_id <- port_stack_id <- train_trip_id <- tlo_event_id <- mine_stockpile_lot_id <- dig_block_id"
+  synthetic_note: "Synthetic data for the Westmarra Iron demo."
+
+tables:
+  # ============================================================== wmi_ref (domain: Mining)
+  wmi_ref.dim_site:
+    domain_tag: "Mining"
+    source_system: Master Data
+    landing_format: csv
+    grain: "One row per Westmarra Iron site (four mine hubs plus Port Calder)."
+    primary_key: [site_code]
+    comment: "Site master for Westmarra Iron: the Kurra Downs, Mt Tallis and Bindarra mine hubs, the Yelgan Creek satellite and Port Calder. Holds rail position, nameplate ROM rate, plant and stockpile capacities. Conformed dimension joined by site_code in every subdomain (see Page Site & Hub Codes). Synthetic data for the Westmarra Iron demo."
+    synonyms: [sites, hubs, mine sites, operations]
+    expectations:
+      - {name: valid_site_code, expr: "site_code IS NOT NULL"}
+      - {name: known_site_type, expr: "site_type IN ('hub', 'satellite', 'port')"}
+    columns:
+      site_code: {comment: "Three-letter site code (KUR Kurra Downs, TAL Mt Tallis, BIN Bindarra, YEL Yelgan Creek, PCA Port Calder). Conformed key used across all subdomains.", synonyms: [site, hub code]}
+      site_name: {comment: "Site display name."}
+      site_type: {comment: "hub (mine with its own plant and train load-out), satellite (smaller mine in ramp-up) or port."}
+      rail_line: {comment: "Rail line the site sits on: mainline (Westmarra Railway) or bindarra_spur (the 74 km Bindarra Spur from Wanbirri Junction)."}
+      rail_km: {comment: "Rail kilometre of the site's train load-out: from Port Calder for mainline sites, from Wanbirri Junction for spur sites. Port Calder is km 0."}
+      rom_mtpa: {comment: "Nameplate run-of-mine (ROM) mining rate, million wet tonnes per annum. Null for the port."}
+      plant_id: {comment: "Processing plant at the site (joins wmi_processing.pr_plant). Null for the port."}
+      plant_name: {comment: "Processing plant display name. Null for the port."}
+      product_stockpile_capacity_t: {comment: "Total capacity of the site's Mine Product Stockpiles (fines plus lump), wmt. Null for the port."}
+      rom_pad_capacity_t: {comment: "Capacity of the site's ROM Pad, wmt. Null for the port."}
+
+  wmi_ref.dim_calendar:
+    domain_tag: "Mining"
+    source_system: Master Data
+    landing_format: csv
+    grain: "One row per Production Day (history window plus the 14-day forward horizon)."
+    primary_key: [production_date]
+    comment: "Production Day calendar. A Production Day runs 06:00 to 06:00 AWST and is labelled with the date it starts on (Page Production Day). Gives weeks, months and Australian financial years for every fact keyed on production_date. Synthetic data for the Westmarra Iron demo."
+    synonyms: [calendar, date dimension, production calendar]
+    expectations:
+      - {name: valid_date, expr: "production_date IS NOT NULL"}
+    columns:
+      production_date: {comment: "Production Day label: the calendar date on which the 06:00 to 06:00 AWST production day starts.", synonyms: [production day, ops date, date]}
+      week_start_date: {comment: "Monday of the ISO week containing the Production Day."}
+      week_label: {comment: "ISO week label, e.g. 2026-W42.", synonyms: [week]}
+      month_start_date: {comment: "First day of the calendar month."}
+      month_label: {comment: "Calendar month as yyyy-MM.", synonyms: [month]}
+      month_name: {comment: "Calendar month display name, e.g. Oct 2026."}
+      day_of_week: {comment: "Three-letter weekday name of the Production Day."}
+      financial_year: {comment: "Australian financial year (1 July to 30 June) labelled by the year it ends, e.g. FY2027.", synonyms: [FY]}
+      fy_quarter: {comment: "Financial-year quarter, e.g. FY2027 Q2 (Oct to Dec)."}
+      is_history: {comment: "True for Production Days up to and including the as-of date (actuals exist); false for the forward scenario horizon."}
+
+  wmi_ref.dim_product:
+    domain_tag: "Mining"
+    source_system: Master Data
+    landing_format: csv
+    grain: "One row per saleable product (port blend)."
+    primary_key: [product_code]
+    comment: "Product master with the Product Specification of each port blend: Westmarra Fines (WMF), Westmarra Lump (WML), Bindarra Blend Fines (BBF) and the proposed Westmarra Mid-Grade Fines (WMG). Spec limits drive the Penalties & Premiums logic and the Blend Recipe. Synthetic data for the Westmarra Iron demo."
+    synonyms: [products, product specification, product spec, brands]
+    expectations:
+      - {name: valid_product_code, expr: "product_code IS NOT NULL"}
+      - {name: sane_fe_target, expr: "fe_target_pct BETWEEN 50 AND 70"}
+    columns:
+      product_code: {comment: "Product code: WMF, WML, BBF or WMG (proposed). Conformed key for port, shipping and commercial tables.", synonyms: [product, brand]}
+      product_name: {comment: "Product display name."}
+      product_type: {comment: "fines or lump (Page Lump vs Fines)."}
+      status: {comment: "Active, or 'proposed (not yet sold)' for WMG."}
+      fe_target_pct: {comment: "Target iron grade of the product, % Fe dry basis (Page Iron Grade (Fe))."}
+      fe_min_pct: {comment: "Minimum acceptable Fe in the Product Specification, % dry basis."}
+      sio2_max_pct: {comment: "Maximum silica in the Product Specification, % SiO2 dry basis. WMF limit is 4.5% (Page Silica (SiO2))."}
+      al2o3_max_pct: {comment: "Maximum alumina in the Product Specification, % Al2O3 dry basis."}
+      p_max_pct: {comment: "Maximum phosphorus in the Product Specification, % P dry basis."}
+      loi_typical_pct: {comment: "Typical loss on ignition of the product, % dry basis (Page Loss on Ignition (LOI))."}
+      moisture_typical_pct: {comment: "Typical shipped moisture, % of wet mass."}
+      premium_usd_per_dmt: {comment: "Product premium (positive) or discount (negative) to the index price, USD per dry metric tonne (dmt). Part of Value-in-Use & Penalties."}
+      standard_recipe: {comment: "Standard Blend Recipe as source-hub shares of wet tonnes, e.g. KUR 64% / TAL 24% / YEL 6% / BIN 6%."}
+
+  wmi_ref.dim_customer:
+    domain_tag: "Mining"
+    source_system: Master Data
+    landing_format: csv
+    grain: "One row per steel-mill customer."
+    primary_key: [customer_code]
+    comment: "Customer master: the five steel mills that buy Westmarra products (Huaxin Coastal Steel, Jiangbei Iron & Steel, Nanhai Metallurgical Group, Setouchi Steel Works, Hanbit Steel). Joins vessel calls, cargo settlements and Sales Contracts by customer_code. Synthetic data for the Westmarra Iron demo."
+    synonyms: [customers, buyers, mills, steel mills]
+    expectations:
+      - {name: valid_customer_code, expr: "customer_code IS NOT NULL"}
+    columns:
+      customer_code: {comment: "Customer code: HCS, JIS, NMG, SSW (Setouchi Steel Works) or HBS.", synonyms: [customer, buyer]}
+      customer_name: {comment: "Customer legal or trading name."}
+      country: {comment: "Country of the customer's mill (China, Japan or South Korea)."}
+      mill_description: {comment: "Short description of the mill (process route and crude steel capacity)."}
+      products: {comment: "Comma-separated product codes the customer buys."}
+
+  wmi_ref.ref_cost_rate:
+    domain_tag: "Mining"
+    source_system: Master Data
+    landing_format: csv
+    grain: "One row per cost type, site and unit."
+    primary_key: [cost_type, site_code, unit]
+    nullable_key_columns: [site_code]
+    comment: "Unit cost rates used for Cost to Port and for valuing scenarios: mining and processing cost per tonne by site, rail cost per tonne-km, port cost, rake lease, crew backfill and demurrage day rates by vessel class. Synthetic data for the Westmarra Iron demo."
+    synonyms: [cost rates, unit costs, cost to port rates]
+    expectations:
+      - {name: valid_cost_type, expr: "cost_type IS NOT NULL"}
+      - {name: positive_rate, expr: "rate_usd > 0"}
+    columns:
+      cost_type: {comment: "Cost category: Mining, Processing, Rail, Port, Rake lease, Crew backfill or Demurrage."}
+      site_code: {comment: "Site the rate applies to (KUR, TAL, BIN, YEL, PCA, or WAN for the Wanbirri crew depot). Null when the rate is network-wide (rail per tonne-km, rake lease)."}
+      unit: {comment: "Unit of the rate, e.g. 'USD per wmt mined', 'USD per wmt-km', 'USD per day (Capesize)'."}
+      rate_usd: {comment: "Rate in US dollars per the stated unit."}
+
+  wmi_ref.ref_weather_daily:
+    domain_tag: "Mining"
+    source_system: Weather Service
+    landing_format: csv
+    grain: "One row per site per Production Day (history plus forecast horizon)."
+    primary_key: [site_code, weather_date]
+    comment: "Daily weather at each site: rainfall, maximum temperature and severe weather warnings, including forecasts for the forward horizon. Drives Ore Moisture & Sticky Ore, heat speed restrictions on the railway and the Pilbara Wet Season & Weather Impacts Page. Synthetic data for the Westmarra Iron demo."
+    synonyms: [weather, rainfall, BoM, temperature]
+    expectations:
+      - {name: valid_key, expr: "site_code IS NOT NULL AND weather_date IS NOT NULL"}
+      - {name: non_negative_rain, expr: "rainfall_mm >= 0"}
+    columns:
+      site_code: {comment: "Site code (joins wmi_ref.dim_site)."}
+      weather_date: {comment: "Production Day the observation or forecast applies to."}
+      rainfall_mm: {comment: "Rainfall over the day, millimetres.", synonyms: [rain]}
+      max_temp_c: {comment: "Maximum air temperature, degrees Celsius. Above 43 C the railway applies heat speed restrictions (delay cause WX)."}
+      severe_weather_warning: {comment: "True when a severe weather warning was in force (severe thunderstorm warning, or extreme heat above 43 C)."}
+      is_forecast: {comment: "True for forecast rows in the forward horizon after the as-of date; false for observed history."}
+
+  wmi_ref.ref_crew_roster:
+    domain_tag: "Mining"
+    source_system: Crew Rostering System
+    landing_format: csv
+    grain: "One row per roster date per shift at the Wanbirri Junction crew depot."
+    primary_key: [roster_date, shift]
+    comment: "Train driver roster at the Wanbirri Junction crew depot, where every train changes crew (Page Train Crew Changeover). Seven drivers are required per 12 h shift; night shifts are routinely short, which causes CRW crew changeover delays on night trains. Synthetic data for the Westmarra Iron demo."
+    synonyms: [crew roster, driver roster, Wanbirri crew, train crews]
+    expectations:
+      - {name: valid_key, expr: "roster_date IS NOT NULL AND shift IS NOT NULL"}
+      - {name: rostered_within_required, expr: "drivers_rostered BETWEEN 0 AND drivers_required"}
+    columns:
+      roster_date: {comment: "Production Day of the roster."}
+      shift: {comment: "Day (06:00 to 18:00) or Night (18:00 to 06:00) shift (Page Shift Roster (Day/Night))."}
+      depot: {comment: "Crew depot. Always Wanbirri Junction."}
+      drivers_required: {comment: "Train drivers required for the shift (7)."}
+      drivers_rostered: {comment: "Train drivers actually rostered for the shift."}
+      coverage_pct: {comment: "Crew coverage: drivers_rostered / drivers_required x 100, %.", synonyms: [crew coverage]}
+
+  wmi_ref.ref_maintenance_work_order:
+    domain_tag: "Mining"
+    source_system: Maintenance Management System (CMMS)
+    landing_format: csv
+    grain: "One row per maintenance work order."
+    primary_key: [work_order_id]
+    comment: "Maintenance work orders from the CMMS for processing plants, car dumpers and rakes: planned maintenance, breakdowns and scheduled forward work (Page Maintenance Work Order). Links to downtime and outage records through asset_id and time window. Synthetic data for the Westmarra Iron demo."
+    synonyms: [work orders, maintenance, WOs, CMMS]
+    expectations:
+      - {name: valid_wo, expr: "work_order_id IS NOT NULL"}
+      - {name: end_after_start, expr: "end_ts >= start_ts"}
+      - {name: known_wo_type, expr: "work_order_type IN ('Planned', 'Breakdown')"}
+    columns:
+      work_order_id: {comment: "CMMS work order number.", synonyms: [WO, work order]}
+      asset_id: {comment: "Maintained asset: a plant_id (e.g. KUR-CSP), a car dumper (CD1, CD2) or a rake (R01 to R06)."}
+      asset_type: {comment: "Asset class: Processing plant, Car dumper or Rake (locomotive consist)."}
+      area: {comment: "Owning area: Processing, Port or Rail."}
+      site_code: {comment: "Site of the asset (rakes and dumpers are maintained at Port Calder, PCA)."}
+      work_order_type: {comment: "Planned (scheduled maintenance) or Breakdown (unplanned failure)."}
+      description: {comment: "Work order description, e.g. failure mode or maintenance task."}
+      start_ts: {comment: "Work start, AWST."}
+      end_ts: {comment: "Work end (asset returned to service), AWST."}
+      duration_h: {comment: "Asset downtime for the work order, hours."}
+      status: {comment: "Closed for completed history; Scheduled for forward work after the as-of date."}
+
+  # ============================================================== wmi_geology (domain: Mining/Geology)
+  wmi_geology.geo_ore_type:
+    domain_tag: "Mining/Geology"
+    source_system: Geology Database
+    landing_format: csv
+    grain: "One row per ore type."
+    primary_key: [ore_type_code]
+    comment: "Ore Type reference: Hematite Ore (HEM), Goethite-Rich Ore (GOE) and High-Silica Ore (HSI). Ore type drives grade, moisture, lump yield and processing behaviour. Synthetic data for the Westmarra Iron demo."
+    synonyms: [ore types, lithology, ore classes]
+    expectations:
+      - {name: valid_ore_type, expr: "ore_type_code IN ('HEM', 'GOE', 'HSI')"}
+    columns:
+      ore_type_code: {comment: "Ore type code: HEM (Hematite Ore), GOE (Goethite-Rich Ore), HSI (High-Silica Ore)."}
+      ore_type_name: {comment: "Ore type display name."}
+      description: {comment: "Geological description and typical processing behaviour of the ore type."}
+
+  wmi_geology.geo_orebody:
+    domain_tag: "Mining/Geology"
+    source_system: Geology Database
+    landing_format: csv
+    grain: "One row per orebody (deposit), one per pit."
+    primary_key: [orebody_id]
+    comment: "Orebody register with Mineral Resource and Ore Reserve tonnage and the block model average grades for each deposit (Page Mineral Resource vs Ore Reserve). Grades are Block Model estimates, not measured. Synthetic data for the Westmarra Iron demo."
+    synonyms: [orebodies, deposits, resources, reserves]
+    expectations:
+      - {name: valid_orebody, expr: "orebody_id IS NOT NULL"}
+      - {name: reserve_within_resource, expr: "ore_reserve_mt <= mineral_resource_mt"}
+    columns:
+      orebody_id: {comment: "Orebody identifier, OB-<pit_id>."}
+      site_code: {comment: "Site code of the deposit."}
+      pit_id: {comment: "Pit mining the deposit (joins wmi_mining.mo_pit)."}
+      orebody_name: {comment: "Deposit name."}
+      ore_type_code: {comment: "Dominant Ore Type of the deposit (joins geo_ore_type)."}
+      mineral_resource_mt: {comment: "Mineral Resource, million dry tonnes (in situ, all confidence categories)."}
+      ore_reserve_mt: {comment: "Ore Reserve, million dry tonnes (the economically mineable part of the resource)."}
+      model_fe_pct: {comment: "Block Model average Fe grade of the deposit, % dry basis (estimate)."}
+      model_sio2_pct: {comment: "Block Model average SiO2 grade, % dry basis (estimate)."}
+      model_al2o3_pct: {comment: "Block Model average Al2O3 grade, % dry basis (estimate)."}
+      model_p_pct: {comment: "Block Model average P grade, % dry basis (estimate)."}
+      model_loi_pct: {comment: "Block Model average LOI, % dry basis (estimate)."}
+
+  wmi_geology.geo_block_model_bench:
+    domain_tag: "Mining/Geology"
+    source_system: Geology Database
+    landing_format: csv
+    grain: "One row per pit per bench (block model version BM2026.2), including benches not yet mined."
+    primary_key: [block_model_id]
+    comment: "Block Model summarised by pit and bench: estimated tonnes and grades the mine plan is built on (Page Block Model). These are estimates; compare with grade control in geo_dig_block_grade to get the F1 Factor. Grades are run-of-mine (in situ) grades; for Bindarra they are before wet beneficiation. Synthetic data for the Westmarra Iron demo."
+    synonyms: [block model, resource model, BM, bench model]
+    expectations:
+      - {name: valid_id, expr: "block_model_id IS NOT NULL"}
+      - {name: positive_tonnes, expr: "model_tonnes > 0"}
+      - {name: sane_fe, expr: "model_fe_pct BETWEEN 45 AND 68"}
+    columns:
+      block_model_id: {comment: "Bench identifier, BM-<pit_id>-<bench_rl>."}
+      pit_id: {comment: "Pit (joins wmi_mining.mo_pit)."}
+      site_code: {comment: "Site code."}
+      bench_rl: {comment: "Bench reduced level (RL), metres above datum. Lower RL = deeper bench.", synonyms: [bench, RL]}
+      block_model_version: {comment: "Block Model release the estimate comes from."}
+      model_tonnes: {comment: "Block Model ore tonnes on the bench, wet metric tonnes (wmt), estimate."}
+      model_fe_pct: {comment: "Block Model Fe grade, % dry basis, tonnage-weighted over the bench (estimate)."}
+      model_sio2_pct: {comment: "Block Model SiO2 grade, % dry basis (estimate)."}
+      model_al2o3_pct: {comment: "Block Model Al2O3 grade, % dry basis (estimate)."}
+      model_p_pct: {comment: "Block Model P grade, % dry basis (estimate)."}
+      model_loi_pct: {comment: "Block Model LOI, % dry basis (estimate)."}
+
+  wmi_geology.geo_dig_block_grade:
+    domain_tag: "Mining/Geology"
+    source_system: Geology Database
+    landing_format: csv
+    grain: "One row per Dig Block that has started mining."
+    primary_key: [dig_block_id]
+    comment: "Block Model versus Grade Control for every mined Dig Block: the core of Grade Reconciliation. F1 Factor = grade control / block model (for tonnes and for each element); F1 above 1 means the Block Model under-calls. Yelgan Creek blocks show the silica bias (model SiO2 about 6.2% vs grade control about 7.2%, F1 about 1.18). Links to plant lots through pr_lot_dig_block.dig_block_id. Synthetic data for the Westmarra Iron demo."
+    synonyms: [dig block grades, grade control vs block model, reconciliation blocks, F1 data]
+    expectations:
+      - {name: valid_block, expr: "dig_block_id IS NOT NULL"}
+      - {name: positive_tonnes, expr: "model_tonnes > 0 AND grade_control_tonnes > 0"}
+      - {name: sane_gc_sio2, expr: "gc_sio2_pct BETWEEN 0 AND 20"}
+    columns:
+      dig_block_id: {comment: "Dig Block identifier <pit_id>-<bench_rl>-<seq>. Lineage key back from mine stockpile lots (pr_lot_dig_block).", synonyms: [dig block, block, mining block]}
+      pit_id: {comment: "Pit (joins wmi_mining.mo_pit)."}
+      site_code: {comment: "Site code."}
+      bench_rl: {comment: "Bench reduced level (RL), metres."}
+      ore_type_code: {comment: "Ore Type logged for the block (joins geo_ore_type)."}
+      model_tonnes: {comment: "Block Model tonnes for the dig block, wet metric tonnes (wmt), estimate."}
+      grade_control_tonnes: {comment: "Grade Control tonnes for the dig block, wet metric tonnes (wmt), closest to what was actually mined. F1 tonnes = grade_control_tonnes / model_tonnes."}
+      model_fe_pct: {comment: "Block Model Fe estimate for the block, % dry basis."}
+      model_sio2_pct: {comment: "Block Model SiO2 estimate for the block, % dry basis."}
+      model_al2o3_pct: {comment: "Block Model Al2O3 estimate for the block, % dry basis."}
+      model_p_pct: {comment: "Block Model P estimate for the block, % dry basis."}
+      model_loi_pct: {comment: "Block Model LOI estimate for the block, % dry basis."}
+      gc_fe_pct: {comment: "Grade Control Fe for the block (from blast-hole samples), % dry basis. Measured."}
+      gc_sio2_pct: {comment: "Grade Control SiO2 for the block, % dry basis. Measured. F1 SiO2 = gc_sio2_pct / model_sio2_pct."}
+      gc_al2o3_pct: {comment: "Grade Control Al2O3 for the block, % dry basis. Measured."}
+      gc_p_pct: {comment: "Grade Control P for the block, % dry basis. Measured."}
+      gc_loi_pct: {comment: "Grade Control LOI for the block, % dry basis. Measured."}
+
+  wmi_geology.geo_grade_control_sample:
+    domain_tag: "Mining/Geology"
+    source_system: Geology Database
+    landing_format: csv
+    grain: "One row per blast-hole grade control sample (eight per dig block)."
+    primary_key: [sample_id]
+    comment: "Blast-hole (RC) Grade Control samples taken before each Dig Block is mined; their average gives the grade control grade used for ore/waste and destination decisions (Page Grade Control). Individual samples carry sampling noise. Synthetic data for the Westmarra Iron demo."
+    synonyms: [grade control samples, blast hole samples, GC samples, assays]
+    expectations:
+      - {name: valid_sample, expr: "sample_id IS NOT NULL AND dig_block_id IS NOT NULL"}
+      - {name: sane_fe, expr: "fe_pct BETWEEN 40 AND 70"}
+    columns:
+      sample_id: {comment: "Sample identifier GC-<dig_block_id>-<nn>."}
+      dig_block_id: {comment: "Dig Block the sample belongs to (joins geo_dig_block_grade and mo_dig_block)."}
+      site_code: {comment: "Site code."}
+      sample_ts: {comment: "Sample collection time, AWST (before the block is mined)."}
+      sample_type: {comment: "Sampling method, e.g. Blast-hole (RC grade control)."}
+      fe_pct: {comment: "Sample Fe assay, % dry basis."}
+      sio2_pct: {comment: "Sample SiO2 assay, % dry basis."}
+      al2o3_pct: {comment: "Sample Al2O3 assay, % dry basis."}
+      p_pct: {comment: "Sample P assay, % dry basis."}
+      loi_pct: {comment: "Sample LOI assay, % dry basis."}
+
+  # ============================================================== wmi_mining (domain: Mining/Mining Operations)
+  wmi_mining.mo_pit:
+    domain_tag: "Mining/Mining Operations"
+    source_system: Fleet Management System
+    landing_format: csv
+    grain: "One row per pit."
+    primary_key: [pit_id]
+    comment: "Pit master: the six operating pits across Kurra Downs, Mt Tallis, Bindarra and Yelgan Creek with their planned ROM rate and Strip Ratio (Page Pit & Bench). Synthetic data for the Westmarra Iron demo."
+    synonyms: [pits, open pits, mining areas]
+    expectations:
+      - {name: valid_pit, expr: "pit_id IS NOT NULL"}
+      - {name: positive_rate, expr: "planned_rom_tph > 0"}
+    columns:
+      pit_id: {comment: "Pit identifier, e.g. KUR-N (Kurra North Pit).", synonyms: [pit]}
+      pit_name: {comment: "Pit display name."}
+      site_code: {comment: "Site code of the pit."}
+      ore_type_code: {comment: "Dominant Ore Type mined from the pit (joins wmi_geology.geo_ore_type)."}
+      planned_rom_tph: {comment: "Nameplate ROM mining rate for the pit, wmt per hour (before the Yelgan Creek ramp-up factor)."}
+      strip_ratio: {comment: "Planned Strip Ratio: waste tonnes per ore tonne (Page Strip Ratio)."}
+
+  wmi_mining.mo_dig_block:
+    domain_tag: "Mining/Mining Operations"
+    source_system: Fleet Management System
+    landing_format: csv
+    grain: "One row per Dig Block (planned, active or recently mined)."
+    primary_key: [dig_block_id]
+    comment: "Dig Block register from the fleet management system: mining sequence, status and tonnes mined per block (Page Dig Block). dig_block_id is the bottom of the lineage spine that links cargoes back to the Block Model. Synthetic data for the Westmarra Iron demo."
+    synonyms: [dig blocks, mining blocks, blocks]
+    expectations:
+      - {name: valid_block, expr: "dig_block_id IS NOT NULL"}
+      - {name: known_status, expr: "status IN ('Planned', 'Active', 'Mined')"}
+      - {name: end_after_start, expr: "mining_end_ts IS NULL OR mining_end_ts >= mining_start_ts"}
+    columns:
+      dig_block_id: {comment: "Dig Block identifier <pit_id>-<bench_rl>-<seq>. Lineage key (mine_stockpile_lot_id -> dig_block_id).", synonyms: [dig block, block]}
+      pit_id: {comment: "Pit (joins mo_pit)."}
+      site_code: {comment: "Site code."}
+      bench_rl: {comment: "Bench reduced level (RL), metres."}
+      ore_type_code: {comment: "Ore Type logged for the block."}
+      model_tonnes: {comment: "Block Model tonnes for the block, wet metric tonnes (wmt), estimate."}
+      mined_tonnes: {comment: "Tonnes mined from the block to date, wmt (measured by truck payloads)."}
+      mining_start_ts: {comment: "First load dug from the block, AWST. Null if not started."}
+      mining_end_ts: {comment: "Block fully mined, AWST. Null if planned or still active."}
+      status: {comment: "Planned (not started), Active (being dug) or Mined (complete)."}
+
+  wmi_mining.mo_fleet_equipment:
+    domain_tag: "Mining/Mining Operations"
+    source_system: Fleet Management System
+    landing_format: csv
+    grain: "One row per excavator or haul truck."
+    primary_key: [equipment_id]
+    comment: "Mining Fleet register: 600 t hydraulic excavators and 220 t haul trucks by site (Page Mining Fleet). Synthetic data for the Westmarra Iron demo."
+    synonyms: [fleet, mining fleet, trucks, excavators, diggers]
+    expectations:
+      - {name: valid_equipment, expr: "equipment_id IS NOT NULL"}
+    columns:
+      equipment_id: {comment: "Equipment number, e.g. KUR-EX01 (excavator), KUR-HT001 (haul truck)."}
+      equipment_type: {comment: "Excavator or Haul truck."}
+      equipment_class: {comment: "Size class, e.g. 600 t hydraulic excavator, 220 t haul truck."}
+      site_code: {comment: "Site the unit is assigned to."}
+
+  wmi_mining.mo_shift_production:
+    domain_tag: "Mining/Mining Operations"
+    source_system: Fleet Management System
+    landing_format: csv
+    grain: "One row per pit per 12 h shift per Production Day."
+    primary_key: [production_date, shift, pit_id]
+    comment: "ROM Tonnes planned versus actual by pit and shift. planned_rom_t comes from the Plan of Record (24h IOP Rev A, plan_id); actual_rom_t comes from the fleet management system. Feeds Mine Plan Compliance, ROM Tonnes, Strip Ratio, Physical Availability and Use of Availability. Synthetic data for the Westmarra Iron demo."
+    synonyms: [shift production, mine production, ROM production, dig tonnes]
+    expectations:
+      - {name: valid_key, expr: "production_date IS NOT NULL AND pit_id IS NOT NULL AND shift IN ('Day', 'Night')"}
+      - {name: non_negative_actual, expr: "actual_rom_t >= 0"}
+      - {name: non_negative_waste, expr: "waste_t >= 0"}
+      - {name: availability_pct_range, expr: "fleet_availability_pct BETWEEN 0 AND 100"}
+    columns:
+      production_date: {comment: "Production Day (06:00 to 06:00 AWST)."}
+      shift: {comment: "Day (06:00 to 18:00) or Night (18:00 to 06:00)."}
+      site_code: {comment: "Site code."}
+      pit_id: {comment: "Pit (joins mo_pit)."}
+      plan_id: {comment: "Plan of Record the planned tonnes come from: IOP-YYYYMMDD-RevA (joins the 24h IOP plan tables).", synonyms: [IOP, plan]}
+      planned_rom_t: {comment: "Planned ROM Tonnes for the pit and shift from the Plan of Record, wmt."}
+      actual_rom_t: {comment: "Actual ROM Tonnes mined and delivered to the ROM Pad, wmt (fleet management system truck counts).", synonyms: [ROM tonnes, ore mined]}
+      waste_t: {comment: "Waste Tonnes moved in the shift, wmt."}
+      dig_blocks_worked: {comment: "Comma-separated dig_block_id values dug in the shift."}
+      delay_hours: {comment: "Hours in the shift affected by an Equipment Delay (reduced dig rate), hours."}
+      fleet_availability_pct: {comment: "Physical Availability of the pit's fleet in the shift, % of calendar time."}
+      use_of_availability_pct: {comment: "Use of Availability: operating hours / available hours, %."}
+
+  wmi_mining.mo_equipment_delay:
+    domain_tag: "Mining/Mining Operations"
+    source_system: Fleet Management System
+    landing_format: csv
+    grain: "One row per equipment delay event (at most one per pit per Production Day)."
+    primary_key: [delay_id]
+    comment: "Mining Equipment Delay events: excavator breakdowns, truck shortages, blast clearances, haul road maintenance and similar, each reducing the pit's dig rate for its duration (Page Equipment Delay Codes). Synthetic data for the Westmarra Iron demo."
+    synonyms: [mine delays, equipment delays, fleet delays, downtime]
+    expectations:
+      - {name: valid_delay, expr: "delay_id IS NOT NULL"}
+      - {name: positive_duration, expr: "duration_h > 0"}
+    columns:
+      delay_id: {comment: "Delay event identifier MD-<pit_id>-<day index>."}
+      site_code: {comment: "Site code."}
+      pit_id: {comment: "Pit affected."}
+      production_date: {comment: "Production Day the delay started in."}
+      start_ts: {comment: "Delay start, AWST."}
+      duration_h: {comment: "Delay duration, hours."}
+      delay_code: {comment: "Delay reason, e.g. Excavator breakdown, Truck shortage, Blast clearance, Haul road maintenance, Shift change extended, Dewatering pump fault."}
+
+  wmi_mining.mo_rom_pad_daily:
+    domain_tag: "Mining/Mining Operations"
+    source_system: Fleet Management System
+    landing_format: csv
+    grain: "One row per site per Production Day (closing balance)."
+    primary_key: [site_code, production_date]
+    comment: "Closing ROM Pad stock at each mine hub at the end of the Production Day, against pad capacity (Page ROM Pad). A full pad slows mining; an empty pad starves the plant. Synthetic data for the Westmarra Iron demo."
+    synonyms: [ROM stockpile, ROM pad stock, run of mine pad]
+    expectations:
+      - {name: valid_key, expr: "site_code IS NOT NULL AND production_date IS NOT NULL"}
+      - {name: non_negative_stock, expr: "closing_t >= 0"}
+    columns:
+      site_code: {comment: "Site code."}
+      production_date: {comment: "Production Day whose closing balance this is (snapshot at 06:00 the next morning)."}
+      closing_t: {comment: "ROM Pad stock at the end of the Production Day, wmt."}
+      capacity_t: {comment: "ROM Pad capacity, wmt."}
+
+  # ============================================================== wmi_processing (domain: Mining/Processing)
+  wmi_processing.pr_plant:
+    domain_tag: "Mining/Processing"
+    source_system: Master Data
+    landing_format: csv
+    grain: "One row per processing plant."
+    primary_key: [plant_id]
+    comment: "Processing plant master: Kurra Downs Crushing & Screening Plant, Mt Tallis Processing Plant, Bindarra Wet Beneficiation Plant and Yelgan Creek Mobile Crushing Plant, with nameplate rate, Lump/Fines Split and Beneficiation Yield. Synthetic data for the Westmarra Iron demo."
+    synonyms: [plants, processing plants, crushers, OPF]
+    expectations:
+      - {name: valid_plant, expr: "plant_id IS NOT NULL"}
+      - {name: yield_range, expr: "plant_yield > 0 AND plant_yield <= 1"}
+    columns:
+      plant_id: {comment: "Plant identifier, e.g. KUR-CSP, TAL-PP, BIN-WBP, YEL-MCP.", synonyms: [plant]}
+      plant_name: {comment: "Plant display name."}
+      site_code: {comment: "Site code of the plant."}
+      plant_type: {comment: "Process route: dry crush and screen, wet beneficiation, or mobile crush and screen."}
+      nameplate_tph: {comment: "Nameplate feed rate, wmt per hour (Page Crusher Throughput)."}
+      lump_fraction: {comment: "Share of product reporting to lump (Page Lump/Fines Split), fraction 0 to 1. Zero for fines-only plants."}
+      plant_yield: {comment: "Mass yield, product tonnes / feed tonnes (Page Beneficiation Yield). 1.0 for dry plants; 0.82 for the Bindarra wet plant."}
+
+  wmi_processing.pr_plant_hourly:
+    domain_tag: "Mining/Processing"
+    source_system: Plant Historian
+    landing_format: parquet
+    grain: "One row per plant per clock hour."
+    primary_key: [plant_id, hour_ts]
+    comment: "Hourly plant performance from the plant historian: feed and product tonnes, equivalent run hours, available capacity, moisture, downtime and feed grade. Crusher Throughput (tph) = feed_t / run_hours; Plant Run Hours & Utilisation = run_hours / hours. Blocked hours mean the Mine Product Stockpile was full (usually because rail did not lift product); Starved hours mean the ROM Pad was empty. Synthetic data for the Westmarra Iron demo."
+    synonyms: [plant hourly, historian, throughput, crusher data, OPF hourly]
+    expectations:
+      - {name: valid_key, expr: "plant_id IS NOT NULL AND hour_ts IS NOT NULL"}
+      - {name: non_negative_feed, expr: "feed_t >= 0"}
+      - {name: run_hours_range, expr: "run_hours BETWEEN 0 AND 1"}
+      - {name: product_not_above_feed, expr: "fines_t + lump_t <= feed_t + 1"}
+    columns:
+      plant_id: {comment: "Plant (joins pr_plant)."}
+      site_code: {comment: "Site code."}
+      hour_ts: {comment: "Start of the clock hour, AWST."}
+      production_date: {comment: "Production Day the hour belongs to (06:00 to 06:00 AWST)."}
+      feed_t: {comment: "ROM feed processed in the hour, wmt."}
+      fines_t: {comment: "Fines product produced in the hour, wmt."}
+      lump_t: {comment: "Lump product produced in the hour, wmt. Lump is crushed to fines when the lump stockpile is full."}
+      run_hours: {comment: "Equivalent full-rate run hours in the hour (0 to 1): feed_t divided by the hour's effective capacity."}
+      available_capacity_t: {comment: "Feed the plant could have processed in the hour at its effective rate (93% of nameplate, reduced in wet weather), wmt. Zero during planned maintenance."}
+      moisture_pct: {comment: "Product moisture, % of wet mass (Page Ore Moisture & Sticky Ore). Rises after heavy rain."}
+      downtime_hours: {comment: "Hours of the hour lost to downtime (planned maintenance, breakdown, blocked or starved), hours."}
+      downtime_category: {comment: "Main downtime category in the hour (Page Plant Downtime Categories): Planned maintenance, Breakdown, Blocked or Starved. Null when the plant ran at full rate."}
+      downtime_reason: {comment: "Detailed reason, e.g. 'Blocked: product stockpile full', 'Starved: no ROM feed', 'Breakdown: Primary crusher blockage'. Null when no downtime."}
+      feed_fe_pct: {comment: "Tonnage-weighted Fe of the ROM feed in the hour, % dry basis (measured). Null when no feed."}
+      feed_sio2_pct: {comment: "Tonnage-weighted SiO2 of the ROM feed, % dry basis (measured). Null when no feed."}
+      feed_al2o3_pct: {comment: "Tonnage-weighted Al2O3 of the ROM feed, % dry basis (measured). Null when no feed."}
+      feed_p_pct: {comment: "Tonnage-weighted P of the ROM feed, % dry basis (measured). Null when no feed."}
+      feed_loi_pct: {comment: "Tonnage-weighted LOI of the ROM feed, % dry basis (measured). Null when no feed."}
+
+  wmi_processing.pr_plant_downtime:
+    domain_tag: "Mining/Processing"
+    source_system: Plant Historian
+    landing_format: parquet
+    grain: "One row per plant downtime event (consecutive hours with the same reason merged)."
+    primary_key: [downtime_event_id]
+    comment: "Plant downtime events by Plant Downtime Categories: Planned maintenance, Breakdown, Blocked (Mine Product Stockpile full, rail not lifting product) and Starved (no ROM feed). Synthetic data for the Westmarra Iron demo."
+    synonyms: [plant downtime, plant stoppages, outages, lost time]
+    expectations:
+      - {name: valid_event, expr: "downtime_event_id IS NOT NULL"}
+      - {name: end_after_start, expr: "end_ts > start_ts"}
+      - {name: known_category, expr: "downtime_category IN ('Planned maintenance', 'Breakdown', 'Blocked', 'Starved')"}
+    columns:
+      downtime_event_id: {comment: "Event identifier DT-<plant_id>-<yyyymmddHH of start>."}
+      plant_id: {comment: "Plant (joins pr_plant)."}
+      site_code: {comment: "Site code."}
+      start_ts: {comment: "Event start (start of first affected hour), AWST."}
+      end_ts: {comment: "Event end (end of last affected hour), AWST."}
+      duration_h: {comment: "Production hours lost in the event, hours (can be less than end_ts minus start_ts when the plant ran at part rate)."}
+      downtime_category: {comment: "Planned maintenance, Breakdown, Blocked or Starved (Page Plant Downtime Categories)."}
+      downtime_reason: {comment: "Detailed reason text, e.g. 'Blocked: product stockpile full'."}
+
+  wmi_processing.pr_mine_stockpile_daily:
+    domain_tag: "Mining/Processing"
+    source_system: Plant Historian
+    landing_format: parquet
+    grain: "One row per site per product type per Production Day (closing balance)."
+    primary_key: [site_code, product_type, production_date]
+    comment: "Closing Mine Product Stockpile at each hub (fines and lump pads feeding the train load-out) against capacity. A pad near 100% means the plant will be Blocked unless trains are lifted. Synthetic data for the Westmarra Iron demo."
+    synonyms: [mine stockpiles, product stockpile, TLO stockpile, hub stocks]
+    expectations:
+      - {name: valid_key, expr: "site_code IS NOT NULL AND product_type IN ('fines', 'lump') AND production_date IS NOT NULL"}
+      - {name: non_negative_stock, expr: "closing_t >= 0"}
+    columns:
+      site_code: {comment: "Site code."}
+      product_type: {comment: "fines or lump pad."}
+      production_date: {comment: "Production Day whose closing balance this is (snapshot at 06:00 the next morning)."}
+      closing_t: {comment: "Stock on the pad at the end of the Production Day, wmt."}
+      capacity_t: {comment: "Pad capacity, wmt."}
+      fill_pct: {comment: "closing_t / capacity_t x 100, %."}
+
+  wmi_processing.pr_mine_stockpile_lot:
+    domain_tag: "Mining/Processing"
+    source_system: Plant Historian
+    landing_format: parquet
+    grain: "One row per lot: site x product type x Production Day of plant output."
+    primary_key: [mine_stockpile_lot_id]
+    comment: "Mine Product Stockpile lots: each Production Day of plant output by site and product type, with measured tonnage-weighted grade and moisture. Lineage: tlo_event_id -> mine_stockpile_lot_id (pr_tlo_lot) and mine_stockpile_lot_id -> dig_block_id (pr_lot_dig_block). Synthetic data for the Westmarra Iron demo."
+    synonyms: [stockpile lots, product lots, plant lots, mine lots]
+    expectations:
+      - {name: valid_lot, expr: "mine_stockpile_lot_id IS NOT NULL"}
+      - {name: positive_tonnes, expr: "produced_t > 0"}
+      - {name: sane_fe, expr: "fe_pct BETWEEN 45 AND 70"}
+    columns:
+      mine_stockpile_lot_id: {comment: "Lot identifier <site>-<F|L>-<yyyymmdd> (F fines, L lump). Lineage key between the train load-out and the dig blocks.", synonyms: [lot, stockpile lot]}
+      site_code: {comment: "Site code."}
+      product_type: {comment: "fines or lump."}
+      production_date: {comment: "Production Day the lot was produced."}
+      produced_t: {comment: "Product tonnes produced into the lot, wmt."}
+      moisture_pct: {comment: "Tonnage-weighted moisture of the lot, % of wet mass."}
+      fe_pct: {comment: "Tonnage-weighted Fe of the lot, % dry basis (measured)."}
+      sio2_pct: {comment: "Tonnage-weighted SiO2 of the lot, % dry basis (measured)."}
+      al2o3_pct: {comment: "Tonnage-weighted Al2O3 of the lot, % dry basis (measured)."}
+      p_pct: {comment: "Tonnage-weighted P of the lot, % dry basis (measured)."}
+      loi_pct: {comment: "Tonnage-weighted LOI of the lot, % dry basis (measured)."}
+
+  wmi_processing.pr_lot_dig_block:
+    domain_tag: "Mining/Processing"
+    source_system: Plant Historian
+    landing_format: parquet
+    grain: "One row per mine stockpile lot per contributing dig block."
+    primary_key: [mine_stockpile_lot_id, dig_block_id]
+    comment: "Lineage bridge from Mine Product Stockpile lots to the Dig Blocks whose ROM fed the plant (FIFO through the ROM Pad). Used to trace a cargo back to its source blocks and their Block Model and Grade Control grades. Synthetic data for the Westmarra Iron demo."
+    synonyms: [lot to dig block, lot sources, block lineage]
+    expectations:
+      - {name: valid_key, expr: "mine_stockpile_lot_id IS NOT NULL AND dig_block_id IS NOT NULL"}
+      - {name: positive_tonnes, expr: "tonnes > 0"}
+    columns:
+      mine_stockpile_lot_id: {comment: "Mine stockpile lot (joins pr_mine_stockpile_lot)."}
+      dig_block_id: {comment: "Contributing Dig Block (joins mo_dig_block and geo_dig_block_grade)."}
+      tonnes: {comment: "Product tonnes in the lot attributed to the dig block, pro rata of plant feed, wmt."}
+
+  wmi_processing.pr_train_loadout:
+    domain_tag: "Mining/Processing"
+    source_system: Rail Traffic Management System
+    landing_format: json
+    grain: "One row per train loaded at a Train Load-Out (TLO)."
+    primary_key: [tlo_event_id]
+    comment: "Train Load-Out (TLO) events: queue time at the TLO, TLO Load Time, loaded wet and dry tonnes against the 28,300 t target, Load-Out Underload and the measured train assay. Lineage: train_trip_id -> tlo_event_id -> mine_stockpile_lot_id (pr_tlo_lot). Synthetic data for the Westmarra Iron demo."
+    synonyms: [TLO, train load-out, loadout, train loading, load out]
+    expectations:
+      - {name: valid_event, expr: "tlo_event_id IS NOT NULL AND train_trip_id IS NOT NULL"}
+      - {name: positive_tonnes, expr: "loaded_wet_t > 0"}
+      - {name: dry_le_wet, expr: "loaded_dry_t <= loaded_wet_t"}
+      - {name: load_end_after_start, expr: "load_end_ts > load_start_ts"}
+    columns:
+      tlo_event_id: {comment: "Load-out event identifier TLO-<site>-<trip suffix>. Lineage key (train_trip_id -> tlo_event_id -> mine_stockpile_lot_id).", synonyms: [TLO event]}
+      train_trip_id: {comment: "Train trip loaded (joins wmi_supply_chain.sc_train_trip)."}
+      rake_id: {comment: "Rake (Consist) loaded, R01 to R06."}
+      site_code: {comment: "Site of the TLO."}
+      tlo_id: {comment: "Train load-out facility, TLO-<site>."}
+      product_type: {comment: "fines or lump."}
+      production_date: {comment: "Production Day of load start."}
+      arrive_ts: {comment: "Train arrival at the TLO, AWST."}
+      load_start_ts: {comment: "Loading start, AWST."}
+      load_end_ts: {comment: "Loading complete, AWST."}
+      load_hours: {comment: "TLO Load Time: load_end_ts minus load_start_ts, hours. Standard is about 3 h."}
+      tlo_wait_hours: {comment: "Time queued at the TLO before loading (TLO busy or not enough product on the pad), hours."}
+      target_t: {comment: "Target payload per train, wmt (28,300)."}
+      loaded_wet_t: {comment: "Loaded tonnes, wmt (weighbridge)."}
+      moisture_pct: {comment: "Train moisture, % of wet mass."}
+      loaded_dry_t: {comment: "Loaded tonnes on a dry basis, dmt = wmt x (1 - moisture)."}
+      underload_pct: {comment: "Load-Out Underload: (1 - loaded_wet_t / target_t) x 100, %."}
+      is_underload: {comment: "True when the train was loaded below 97% of target (Page Load-Out Underload)."}
+      fe_pct: {comment: "Train sample Fe, % dry basis (measured)."}
+      sio2_pct: {comment: "Train sample SiO2, % dry basis (measured)."}
+      al2o3_pct: {comment: "Train sample Al2O3, % dry basis (measured)."}
+      p_pct: {comment: "Train sample P, % dry basis (measured)."}
+      loi_pct: {comment: "Train sample LOI, % dry basis (measured)."}
+
+  wmi_processing.pr_tlo_lot:
+    domain_tag: "Mining/Processing"
+    source_system: Rail Traffic Management System
+    landing_format: json
+    grain: "One row per TLO event per mine stockpile lot drawn."
+    primary_key: [tlo_event_id, mine_stockpile_lot_id]
+    comment: "Lineage bridge from Train Load-Out events to the Mine Product Stockpile lots reclaimed into the train (FIFO). Synthetic data for the Westmarra Iron demo."
+    synonyms: [TLO to lot, train lots, load-out lineage]
+    expectations:
+      - {name: valid_key, expr: "tlo_event_id IS NOT NULL AND mine_stockpile_lot_id IS NOT NULL"}
+      - {name: positive_tonnes, expr: "tonnes > 0"}
+    columns:
+      tlo_event_id: {comment: "Load-out event (joins pr_train_loadout)."}
+      mine_stockpile_lot_id: {comment: "Lot drawn into the train (joins pr_mine_stockpile_lot)."}
+      tonnes: {comment: "Tonnes drawn from the lot into the train, wmt."}
+
+  # ============================================================== wmi_planning (domain: Mining)
+  wmi_planning.plan_iop_ground_truth:
+    domain_tag: "Mining"
+    source_system: Integrated Planning
+    landing_format: json
+    grain: "One row per issued 24h Integrated Operations Plan document (Rev A at 05:00 plus any Rev B re-issues)."
+    primary_key: [plan_id, issued_ts]
+    comment: "Ground-truth header values of every 24h Integrated Operations Plan (IOP) as issued, used to score the PDF extraction pipeline. Rev A, issued at 05:00 before the Production Day starts, is the Plan of Record; Rev B re-issues follow disruptions (Page Plan of Record & Revisions). Some days have two Rev B issues, so plan_id alone is not unique; use plan_id plus issued_ts. Synthetic data for the Westmarra Iron demo."
+    synonyms: [IOP ground truth, 24h plan truth, plan headers]
+    expectations:
+      - {name: valid_plan, expr: "plan_id IS NOT NULL AND production_date IS NOT NULL"}
+      - {name: known_revision, expr: "revision RLIKE '^[A-Z]$'"}
+      - {name: non_negative_trains, expr: "planned_trains >= 0"}
+    columns:
+      plan_id: {comment: "Plan identifier IOP-YYYYMMDD-Rev<X>. Rev A is the Plan of Record.", synonyms: [IOP, 24h plan]}
+      production_date: {comment: "Production Day the plan covers."}
+      revision: {comment: "Plan revision: A (05:00 issue, Plan of Record) or B (mid-day re-issue)."}
+      issued_ts: {comment: "Time the plan revision was issued, AWST."}
+      prepared_by: {comment: "Short-term planner who prepared the plan."}
+      planned_rom_t: {comment: "Planned ROM Tonnes across all pits for the day, wmt."}
+      planned_product_t: {comment: "Planned plant product across all hubs for the day, wmt."}
+      planned_trains: {comment: "Number of Train Slots planned to load during the day."}
+      planned_railed_t: {comment: "Planned Railed Tonnes: planned_trains x 28,300, wmt."}
+      planned_dumps: {comment: "Planned car dumper unloads at Port Calder for the day."}
+      planned_shipped_t: {comment: "Planned tonnes for vessels scheduled to complete loading during the day, wmt."}
+      rakes_available: {comment: "Rakes the plan assumed available."}
+      risk_count: {comment: "Number of risk and constraint notes in the plan."}
+
+  # ============================================================== wmi_value_chain (domain: Mining)
+  wmi_value_chain.vc_stage_capacity_daily:
+    domain_tag: "Mining"
+    source_system: Integrated Planning
+    landing_format: json
+    grain: "One row per Production Day per value chain stage (per site for Mining and Processing; network-wide for Rail, Port unload and Shiploading)."
+    primary_key: [production_date, stage, site_code]
+    nullable_key_columns: [site_code]
+    comment: "Daily available capacity of each value chain stage, the denominator for utilisation in the Supply Chain Bottleneck (Binding Constraint) analysis (Page Capacity vs Throughput). Capacity reflects equipment availability, possessions and outages on the day, not what was achieved. Synthetic data for the Westmarra Iron demo."
+    synonyms: [stage capacity, capacity, value chain capacity]
+    expectations:
+      - {name: valid_key, expr: "production_date IS NOT NULL AND stage IS NOT NULL"}
+      - {name: non_negative_capacity, expr: "capacity_t >= 0"}
+    columns:
+      production_date: {comment: "Production Day."}
+      stage: {comment: "Value chain stage with sort prefix: 1 Mining, 2 Processing, 3 Rail, 4 Port unload, 5 Shiploading."}
+      site_code: {comment: "Site for Mining and Processing rows; null for network-wide stages (Rail, Port unload, Shiploading)."}
+      capacity_t: {comment: "Available capacity of the stage for the day, wmt (product tonnes for Processing)."}
+      basis: {comment: "How the capacity was calculated, e.g. 'Available rakes x hours open / standard cycle (25 h) x payload'."}
+
+  # ============================================================== wmi_supply_chain: rail (domain: Mining/Supply Chain)
+  wmi_supply_chain.sc_rail_section:
+    domain_tag: "Mining/Supply Chain"
+    source_system: Rail Traffic Management System
+    landing_format: json
+    grain: "One row per rail section (13 mainline sections plus 2 Bindarra Spur sections)."
+    primary_key: [section_id]
+    comment: "Westmarra Railway sections between crossing loops: the single-track 412 km mainline from Port Calder to Kurra Downs (S1 to S13) and the Bindarra Spur from Wanbirri Junction (SP1, SP2). Track Possessions and delays are recorded by section (Page Section Capacity & Crossing Loops). Synthetic data for the Westmarra Iron demo."
+    synonyms: [rail sections, track sections, network, line sections]
+    expectations:
+      - {name: valid_section, expr: "section_id IS NOT NULL"}
+      - {name: positive_length, expr: "length_km > 0"}
+    columns:
+      section_id: {comment: "Section identifier: S1 to S13 (mainline), SP1 and SP2 (Bindarra Spur).", synonyms: [section]}
+      from_location: {comment: "Crossing loop, junction or terminal at the port end of the section."}
+      to_location: {comment: "Crossing loop, junction or terminal at the mine end of the section."}
+      km_from: {comment: "Start kilometre: from Port Calder for mainline, from Wanbirri Junction for the spur."}
+      km_to: {comment: "End kilometre (same reference as km_from)."}
+      length_km: {comment: "Section length, km."}
+      line: {comment: "mainline or bindarra_spur."}
+      serves_sites: {comment: "Comma-separated sites whose trains run over the section. S1 to S6 carry every train, so a possession there closes the whole railway."}
+
+  wmi_supply_chain.sc_rake:
+    domain_tag: "Mining/Supply Chain"
+    source_system: Rail Traffic Management System
+    landing_format: json
+    grain: "One row per rake."
+    primary_key: [rake_id]
+    comment: "Rake (Consist) master: six owned rakes of 3 locomotives and 236 ore cars, about 28,300 t payload each (Page Rake (Consist)). Synthetic data for the Westmarra Iron demo."
+    synonyms: [rakes, consists, train sets, trainsets]
+    expectations:
+      - {name: valid_rake, expr: "rake_id IS NOT NULL"}
+    columns:
+      rake_id: {comment: "Rake identifier R01 to R06.", synonyms: [rake, consist]}
+      cars: {comment: "Ore cars (wagons) in the rake."}
+      locomotives: {comment: "Locomotives per rake."}
+      nominal_payload_t: {comment: "Nominal payload, wmt per train."}
+      ownership: {comment: "Owned or Leased."}
+
+  wmi_supply_chain.sc_delay_cause:
+    domain_tag: "Mining/Supply Chain"
+    source_system: Rail Traffic Management System
+    landing_format: json
+    grain: "One row per Rail Delay Cause Code."
+    primary_key: [cause_code]
+    comment: "Rail Delay Cause Codes used by train control: CRX crossing wait, CRW crew changeover or shortage, POS Track Possession, SIG signals, LOC locomotive or wagon fault, TLO waiting at the load-out, PRT waiting at port, SPR spur occupied, WX weather. Synthetic data for the Westmarra Iron demo."
+    synonyms: [delay codes, delay causes, rail delay codes]
+    expectations:
+      - {name: valid_code, expr: "cause_code IS NOT NULL"}
+    columns:
+      cause_code: {comment: "Three-letter cause code (CRX, CRW, POS, SIG, LOC, TLO, PRT, SPR, WX)."}
+      cause_name: {comment: "Cause description."}
+
+  wmi_supply_chain.sc_train_trip:
+    domain_tag: "Mining/Supply Chain"
+    source_system: Rail Traffic Management System
+    landing_format: json
+    grain: "One row per train trip (rake cycle: depart Port Calder empty -> TLO -> back to port -> dumped)."
+    primary_key: [train_trip_id]
+    comment: "Train trips with every milestone timestamp, Train Cycle Time, loaded tonnes and delay hours by Rail Delay Cause Code. train_no is the Train Slot from the Plan of Record (X-prefixed numbers are trains run outside the plan), so Train Plan Compliance compares planned slots with these trips. Lineage: port_stack_id <- train_trip_id -> tlo_event_id. Railed Tonnes are counted on this table. Synthetic data for the Westmarra Iron demo."
+    synonyms: [train trips, trains, rail trips, train cycles, consist runs]
+    expectations:
+      - {name: valid_trip, expr: "train_trip_id IS NOT NULL AND rake_id IS NOT NULL"}
+      - {name: positive_tonnes, expr: "loaded_wet_t > 0"}
+      - {name: positive_cycle, expr: "cycle_hours IS NULL OR cycle_hours > 0"}
+      - {name: milestones_in_order, expr: "dispatch_ts <= load_start_ts AND (port_arrive_ts IS NULL OR load_end_ts <= port_arrive_ts) AND (dump_end_ts IS NULL OR dump_start_ts <= dump_end_ts)"}
+    columns:
+      train_trip_id: {comment: "Train trip identifier TT<yymmdd>-<seq> (dispatch date). Lineage key (port_stack_id <- train_trip_id -> tlo_event_id).", synonyms: [trip, train trip]}
+      train_no: {comment: "Train Slot number from the Plan of Record, <site letter><MMDD><nn> (e.g. K101403). X-prefixed when the trip was not in the plan.", synonyms: [train number, slot]}
+      trip_status: {comment: "Complete when the train has dumped at Port Calder; In transit when it was loaded in the window but had not finished dumping by the end of the last Production Day (port and dump timestamps and cycle_hours are then null)."}
+      is_planned: {comment: "True when the trip filled a Train Slot in the Plan of Record."}
+      rake_id: {comment: "Rake (Consist) that ran the trip."}
+      origin_site_code: {comment: "Mine hub the train loaded at (KUR, TAL, BIN, YEL)."}
+      product_type: {comment: "fines or lump."}
+      production_date: {comment: "Production Day of load start at the TLO."}
+      dispatch_ts: {comment: "Departed Port Calder empty, AWST."}
+      tlo_arrive_ts: {comment: "Arrived at the train load-out, AWST."}
+      load_start_ts: {comment: "Loading started, AWST."}
+      load_end_ts: {comment: "Loading complete, AWST."}
+      port_arrive_ts: {comment: "Arrived loaded at Port Calder, AWST."}
+      dump_start_ts: {comment: "Car dumper unloading started, AWST."}
+      dump_end_ts: {comment: "Car dumper unloading complete, AWST. End of the cycle."}
+      dumper_id: {comment: "Car dumper used: CD1 or CD2."}
+      cycle_hours: {comment: "Train Cycle Time: dispatch_ts to dump_end_ts, hours (Page Cycle Time Components)."}
+      loaded_wet_t: {comment: "Tonnes railed, wmt (Railed Tonnes)."}
+      loaded_dry_t: {comment: "Tonnes railed, dmt."}
+      delay_crx_h: {comment: "Delay hours: crossing or meet waits at loops (CRX)."}
+      delay_crw_h: {comment: "Delay hours: crew changeover or crew shortage at Wanbirri Junction (CRW). Mostly night shift."}
+      delay_pos_h: {comment: "Delay hours: held for a Track Possession (POS)."}
+      delay_sig_h: {comment: "Delay hours: signal or communications fault (SIG)."}
+      delay_loc_h: {comment: "Delay hours: locomotive or wagon fault (LOC)."}
+      delay_tlo_h: {comment: "Delay hours: waiting at the train load-out (TLO busy or no product)."}
+      delay_prt_h: {comment: "Delay hours: waiting at Port Calder for a car dumper (PRT), i.e. Port Train Queue Time."}
+      delay_spr_h: {comment: "Delay hours: Bindarra Spur occupied by another train (SPR)."}
+      delay_wx_h: {comment: "Delay hours: weather, e.g. heat speed restrictions (WX)."}
+      total_delay_h: {comment: "Sum of all delay hours for the trip, hours."}
+
+  wmi_supply_chain.sc_rail_delay_event:
+    domain_tag: "Mining/Supply Chain"
+    source_system: Rail Traffic Management System
+    landing_format: json
+    grain: "One row per recorded delay event on a train trip."
+    primary_key: [delay_event_id]
+    comment: "Rail delay events by Rail Delay Cause Code, section and location: crossing waits, Wanbirri crew changeover delays, possession holds, signal and locomotive faults, plus queue events at the TLO, port and spur (only queue waits of 30 minutes or more are logged as events). Synthetic data for the Westmarra Iron demo."
+    synonyms: [rail delays, train delays, delay log]
+    expectations:
+      - {name: valid_event, expr: "delay_event_id IS NOT NULL AND train_trip_id IS NOT NULL"}
+      - {name: positive_duration, expr: "duration_h > 0"}
+      - {name: known_cause, expr: "cause_code IN ('CRX', 'CRW', 'POS', 'SIG', 'LOC', 'TLO', 'PRT', 'SPR', 'WX')"}
+    columns:
+      delay_event_id: {comment: "Delay event identifier <train_trip_id>-D<n>, or <train_trip_id>-TLO/-PRT/-SPR for queue events."}
+      train_trip_id: {comment: "Train trip delayed (joins sc_train_trip)."}
+      rake_id: {comment: "Rake delayed."}
+      cause_code: {comment: "Rail Delay Cause Code (joins sc_delay_cause)."}
+      section_id: {comment: "Section where the delay occurred (joins sc_rail_section). Null for TLO, port and spur queue events."}
+      location: {comment: "Loop, junction or facility of the delay, e.g. Wanbirri Junction, Mulga Loop, Port Calder, TLO-KUR."}
+      start_ts: {comment: "Delay start, AWST."}
+      duration_h: {comment: "Delay duration, hours."}
+      production_date: {comment: "Production Day the delay started in."}
+
+  wmi_supply_chain.sc_track_possession:
+    domain_tag: "Mining/Supply Chain"
+    source_system: Rail Traffic Management System
+    landing_format: json
+    grain: "One row per Track Possession (planned or emergency), history plus forward horizon."
+    primary_key: [possession_id]
+    comment: "Track Possessions: planned maintenance closures from the possession plan and emergency closures (e.g. Synthetic data for the Westmarra Iron demo."
+    synonyms: [possessions, track closures, shutdowns, line closures, track maintenance]
+    expectations:
+      - {name: valid_possession, expr: "possession_id IS NOT NULL AND section_id IS NOT NULL"}
+      - {name: actual_end_after_start, expr: "actual_end_ts > actual_start_ts"}
+      - {name: planned_end_after_start, expr: "planned_start_ts IS NULL OR planned_end_ts > planned_start_ts"}
+    columns:
+      possession_id: {comment: "Possession identifier POS-<section>-<yyyymmdd>."}
+      section_id: {comment: "Section closed (joins sc_rail_section)."}
+      possession_type: {comment: "Planned (from the possession plan) or Emergency (unplanned closure, e.g. washout)."}
+      planned_start_ts: {comment: "Planned start, AWST. Null for emergency possessions."}
+      planned_end_ts: {comment: "Planned end, AWST. Null for emergency possessions."}
+      planned_hours: {comment: "Planned duration, hours (0 for emergency possessions)."}
+      actual_start_ts: {comment: "Actual start, AWST."}
+      actual_end_ts: {comment: "Actual handback of the track to traffic, AWST."}
+      actual_hours: {comment: "Actual duration, hours."}
+      overrun_hours: {comment: "actual_hours minus planned_hours, hours. Positive means the possession overran."}
+      is_forward: {comment: "True for possessions scheduled after the as-of date (forward horizon)."}
+      reason: {comment: "Work description and, for overruns or emergencies, the cause."}
+
+  wmi_supply_chain.sc_rake_availability_daily:
+    domain_tag: "Mining/Supply Chain"
+    source_system: Rail Traffic Management System
+    landing_format: json
+    grain: "One row per Production Day."
+    primary_key: [production_date]
+    comment: "Rakes in the fleet and rakes available for service at the end of each Production Day. Synthetic data for the Westmarra Iron demo."
+    synonyms: [rake availability, fleet availability rail]
+    expectations:
+      - {name: valid_date, expr: "production_date IS NOT NULL"}
+      - {name: available_le_total, expr: "rakes_available <= rakes_total"}
+    columns:
+      production_date: {comment: "Production Day."}
+      rakes_total: {comment: "Rakes in the fleet."}
+      rakes_available: {comment: "Rakes not in the workshop at the end of the day."}
+
+  wmi_supply_chain.sc_maintenance_plan_forward:
+    domain_tag: "Mining/Supply Chain"
+    source_system: Maintenance Management System (CMMS)
+    landing_format: csv
+    grain: "One row per scheduled maintenance item in the 14-day forward horizon."
+    primary_key: [item_id]
+    comment: "Forward maintenance and possession plan after the as-of date used by the rail schedule scenarios: CD1 car dumper maintenance and the S5 Track Possession (Page Rail Schedule Scenarios). Synthetic data for the Westmarra Iron demo."
+    synonyms: [forward maintenance, maintenance plan, upcoming shutdowns]
+    expectations:
+      - {name: valid_item, expr: "item_id IS NOT NULL"}
+      - {name: positive_duration, expr: "duration_h > 0"}
+    columns:
+      item_id: {comment: "Forward item identifier FM-<n>."}
+      asset_or_section: {comment: "Asset (e.g. CD1) or rail section (e.g. S5) affected."}
+      item_type: {comment: "dumper_maintenance or possession."}
+      start_ts: {comment: "Scheduled start, AWST."}
+      duration_h: {comment: "Scheduled duration, hours."}
+
+  # ============================================================== wmi_supply_chain: port (domain: Mining/Supply Chain)
+  wmi_supply_chain.sc_port_unload:
+    domain_tag: "Mining/Supply Chain"
+    source_system: Port Control System
+    landing_format: json
+    grain: "One row per train unloaded at a Port Calder car dumper."
+    primary_key: [unload_id]
+    comment: "Car dumper unload events at Port Calder: Port Train Queue Time (arrival to dump start), dump time and tonnes unloaded (Pages Car Dumpers (CD1/CD2), Port Unload Rate). Synthetic data for the Westmarra Iron demo."
+    synonyms: [port unloads, car dumper events, dumps, train unloads]
+    expectations:
+      - {name: valid_unload, expr: "unload_id IS NOT NULL AND train_trip_id IS NOT NULL"}
+      - {name: known_dumper, expr: "dumper_id IN ('CD1', 'CD2')"}
+      - {name: non_negative_queue, expr: "queue_hours >= 0"}
+      - {name: positive_tonnes, expr: "unloaded_wet_t > 0"}
+    columns:
+      unload_id: {comment: "Unload identifier UL-<train_trip_id>."}
+      train_trip_id: {comment: "Train trip unloaded (joins sc_train_trip)."}
+      rake_id: {comment: "Rake unloaded."}
+      dumper_id: {comment: "Car dumper: CD1 or CD2."}
+      origin_site_code: {comment: "Mine hub the train came from."}
+      product_type: {comment: "fines or lump."}
+      production_date: {comment: "Production Day of dump start."}
+      port_arrive_ts: {comment: "Train arrival at Port Calder, AWST."}
+      dump_start_ts: {comment: "Dump start, AWST."}
+      dump_end_ts: {comment: "Dump complete, AWST."}
+      queue_hours: {comment: "Port Train Queue Time: dump_start_ts minus port_arrive_ts, hours."}
+      dump_hours: {comment: "Time on the dumper including positioning, hours (about 4.9 h; longer for wet, sticky ore)."}
+      unloaded_wet_t: {comment: "Tonnes unloaded, wmt."}
+
+  wmi_supply_chain.sc_port_equipment_outage:
+    domain_tag: "Mining/Supply Chain"
+    source_system: Port Control System
+    landing_format: json
+    grain: "One row per car dumper outage (history plus forward planned maintenance)."
+    primary_key: [outage_id]
+    comment: "Synthetic data for the Westmarra Iron demo."
+    synonyms: [port outages, dumper outages, port equipment downtime]
+    expectations:
+      - {name: valid_outage, expr: "outage_id IS NOT NULL"}
+      - {name: end_after_start, expr: "end_ts > start_ts"}
+    columns:
+      outage_id: {comment: "Outage identifier OUT-<asset>-<yyyymmdd>."}
+      asset_id: {comment: "Car dumper: CD1 or CD2."}
+      asset_type: {comment: "Asset class (Car dumper)."}
+      start_ts: {comment: "Outage start, AWST."}
+      end_ts: {comment: "Return to service, AWST."}
+      duration_h: {comment: "Outage duration, hours."}
+      outage_type: {comment: "Planned or Unplanned."}
+      is_forward: {comment: "True for outages scheduled after the as-of date."}
+      description: {comment: "Failure or maintenance description."}
+
+  wmi_supply_chain.sc_port_stockpile_daily:
+    domain_tag: "Mining/Supply Chain"
+    source_system: Port Control System
+    landing_format: json
+    grain: "One row per product per Production Day (closing balance)."
+    primary_key: [product_code, production_date]
+    comment: "Closing Port Calder stockyard balance by product with Stockyard Days of Cover = stock on hand / average daily cargo of vessels due in the next 14 days. The Blending Rules require at least 3 days of cover; below that, vessels on the Shipping Stem are at risk of waiting and paying demurrage. Synthetic data for the Westmarra Iron demo."
+    synonyms: [port stocks, stockyard balance, port inventory, days of cover]
+    expectations:
+      - {name: valid_key, expr: "product_code IS NOT NULL AND production_date IS NOT NULL"}
+      - {name: non_negative_stock, expr: "closing_t >= 0"}
+      - {name: non_negative_cover, expr: "days_of_cover >= 0"}
+    columns:
+      product_code: {comment: "Product (joins wmi_ref.dim_product)."}
+      production_date: {comment: "Production Day whose closing balance this is (snapshot at 06:00 the next morning)."}
+      closing_t: {comment: "Stock on unreclaimed port stacks (complete plus building), wmt."}
+      stacks_complete: {comment: "Completed stacks waiting for their vessel."}
+      stacks_building: {comment: "Stacks still being built."}
+      capacity_t: {comment: "Stockyard capacity allocated to the product, wmt."}
+      days_of_cover: {comment: "Stockyard Days of Cover: closing_t / average daily cargo of vessels with ETA in the next 14 days, days.", synonyms: [cover, days cover]}
+      fill_pct: {comment: "closing_t / capacity_t x 100, %."}
+
+  wmi_supply_chain.sc_port_stack:
+    domain_tag: "Mining/Supply Chain"
+    source_system: Port Control System
+    landing_format: json
+    grain: "One row per port stack (stockpile built for one vessel cargo)."
+    primary_key: [port_stack_id]
+    comment: "Port Calder stacks: each stack is built for one vessel cargo to a Blend Recipe of source hubs. recipe_* are the planned shares, actual_* shares are what was stacked; predicted_* grades are block-model-grade predictions of the stacked ore (what the planners saw), actual_* grades are measured. Lineage: cargo_id <- port_stack_id <- train_trip_id. Synthetic data for the Westmarra Iron demo."
+    synonyms: [stacks, port stockpiles, cargo stacks, stockyard piles]
+    expectations:
+      - {name: valid_stack, expr: "port_stack_id IS NOT NULL AND product_code IS NOT NULL"}
+      - {name: non_negative_built, expr: "built_t >= 0"}
+      - {name: known_status, expr: "status IN ('Building', 'Complete', 'Shipped')"}
+    columns:
+      port_stack_id: {comment: "Stack identifier <product>-ST<nnn>. Lineage key (cargo_id <- port_stack_id <- train_trip_id).", synonyms: [stack, stockpile]}
+      product_code: {comment: "Product being built."}
+      vessel_call_id: {comment: "Vessel call the stack is built for (joins sc_vessel_call)."}
+      target_t: {comment: "Target stack size = nominated cargo, wmt."}
+      built_t: {comment: "Tonnes stacked, wmt."}
+      start_ts: {comment: "First train stacked, AWST."}
+      complete_ts: {comment: "Stack reached target, AWST. Null while building."}
+      reclaimed_ts: {comment: "Stack fully reclaimed onto the vessel, AWST. Null until shipped."}
+      status: {comment: "Building, Complete (waiting for vessel) or Shipped."}
+      recipe_kur_pct: {comment: "Blend Recipe planned share from Kurra Downs, % of wet tonnes."}
+      recipe_tal_pct: {comment: "Blend Recipe planned share from Mt Tallis, %."}
+      recipe_bin_pct: {comment: "Blend Recipe planned share from Bindarra, %."}
+      recipe_yel_pct: {comment: "Blend Recipe planned share from Yelgan Creek, %."}
+      actual_kur_pct: {comment: "Actual share stacked from Kurra Downs, % of built tonnes."}
+      actual_tal_pct: {comment: "Actual share stacked from Mt Tallis, %."}
+      actual_bin_pct: {comment: "Actual share stacked from Bindarra, %."}
+      actual_yel_pct: {comment: "Actual share stacked from Yelgan Creek, %."}
+      predicted_fe_pct: {comment: "Predicted Fe of the stack using Block Model grades of the ore stacked, % dry basis (estimate)."}
+      predicted_sio2_pct: {comment: "Predicted SiO2 using Block Model grades, % dry basis (estimate). This is what the blend plan relied on."}
+      predicted_al2o3_pct: {comment: "Predicted Al2O3 using Block Model grades, % dry basis (estimate)."}
+      predicted_p_pct: {comment: "Predicted P using Block Model grades, % dry basis (estimate)."}
+      predicted_loi_pct: {comment: "Predicted LOI using Block Model grades, % dry basis (estimate)."}
+      actual_fe_pct: {comment: "Tonnage-weighted measured Fe of the ore stacked, % dry basis."}
+      actual_sio2_pct: {comment: "Tonnage-weighted measured SiO2 of the ore stacked, % dry basis."}
+      actual_al2o3_pct: {comment: "Tonnage-weighted measured Al2O3, % dry basis."}
+      actual_p_pct: {comment: "Tonnage-weighted measured P, % dry basis."}
+      actual_loi_pct: {comment: "Tonnage-weighted measured LOI, % dry basis."}
+
+  wmi_supply_chain.sc_port_stack_build:
+    domain_tag: "Mining/Supply Chain"
+    source_system: Port Control System
+    landing_format: json
+    grain: "One row per train trip per port stack it was stacked onto (a Bindarra or Yelgan train can split between WMF and BBF)."
+    primary_key: [train_trip_id, port_stack_id]
+    comment: "Lineage bridge from train trips to the port stacks their ore was stacked onto, with tonnes and source hub. Use it to answer which trains, and therefore which mines, built a cargo. Synthetic data for the Westmarra Iron demo."
+    synonyms: [stack build, stacking, train to stack]
+    expectations:
+      - {name: valid_key, expr: "train_trip_id IS NOT NULL AND port_stack_id IS NOT NULL"}
+      - {name: positive_tonnes, expr: "tonnes_wet > 0"}
+    columns:
+      train_trip_id: {comment: "Train trip stacked (joins sc_train_trip)."}
+      port_stack_id: {comment: "Stack built (joins sc_port_stack)."}
+      product_code: {comment: "Product of the stack."}
+      source_site_code: {comment: "Mine hub the ore came from."}
+      tonnes_wet: {comment: "Tonnes from this train stacked onto this stack, wmt."}
+      stacked_ts: {comment: "Time the ore was stacked (dump complete), AWST."}
+
+  wmi_supply_chain.sc_port_blend_recipe:
+    domain_tag: "Mining/Supply Chain"
+    source_system: Port Control System
+    landing_format: json
+    grain: "One row per product Blend Recipe period."
+    primary_key: [recipe_id]
+    comment: "Approved Blend Recipe periods by product: planned source-hub shares, approver and reason (Pages Blend Recipe, Blending Rules). Recipes are designed on Block Model grades. Synthetic data for the Westmarra Iron demo."
+    synonyms: [blend recipes, recipes, blend plan, blending]
+    expectations:
+      - {name: valid_recipe, expr: "recipe_id IS NOT NULL AND product_code IS NOT NULL"}
+      - {name: period_order, expr: "effective_to >= effective_from"}
+      - {name: shares_sum_100, expr: "kur_pct + tal_pct + bin_pct + yel_pct BETWEEN 95 AND 105"}
+    columns:
+      recipe_id: {comment: "Recipe identifier <product>-R<n>."}
+      product_code: {comment: "Product the recipe builds."}
+      effective_from: {comment: "First Production Day the recipe applies."}
+      effective_to: {comment: "Last Production Day the recipe applies."}
+      kur_pct: {comment: "Kurra Downs share, % of wet tonnes."}
+      tal_pct: {comment: "Mt Tallis share, %."}
+      bin_pct: {comment: "Bindarra share, %."}
+      yel_pct: {comment: "Yelgan Creek share, %."}
+      reason: {comment: "Why the recipe was set or changed."}
+      approved_by: {comment: "Approver (port superintendent for standard recipes, integrated operations manager for overrides)."}
+      grade_basis: {comment: "Grade basis used to design the recipe (Block-model grades)."}
+
+  # ============================================================== wmi_supply_chain: shipping and commercial (domain: Mining/Supply Chain)
+  wmi_supply_chain.sc_vessel_call:
+    domain_tag: "Mining/Supply Chain"
+    source_system: Marine & Commercial System
+    landing_format: csv
+    grain: "One row per vessel call at Port Calder (one cargo each)."
+    primary_key: [vessel_call_id]
+    comment: "Vessel calls on the Shipping Stem: laycan, original and revised ETA (laycan deferrals), Notice of Readiness (NOR), berth, loading, departure, Laytime allowed and used, and Demurrage & Despatch. Laytime allowed = cargo / 100,000 t per day; laytime starts 6 h after NOR and stops at completion of loading. Waiting days (NOR to berth) are the Vessel Queue. Lineage: cargo_id <- port_stack_id. Synthetic data for the Westmarra Iron demo."
+    synonyms: [vessel calls, ships, shipments, shipping stem, vessels]
+    expectations:
+      - {name: valid_call, expr: "vessel_call_id IS NOT NULL AND cargo_id IS NOT NULL"}
+      - {name: positive_cargo, expr: "cargo_t > 0"}
+      - {name: non_negative_demurrage, expr: "demurrage_usd IS NULL OR demurrage_usd >= 0"}
+      - {name: berth_after_nor, expr: "berth_ts IS NULL OR nor_ts IS NULL OR berth_ts >= nor_ts"}
+    columns:
+      vessel_call_id: {comment: "Vessel call identifier VC<nnnn>.", synonyms: [vessel call, call]}
+      cargo_id: {comment: "Cargo identifier CG-<nnnn>, top of the lineage spine (cargo_id <- port_stack_id <- train_trip_id). Joins cargo assays and settlements.", synonyms: [cargo, shipment]}
+      vessel_name: {comment: "Vessel name.", synonyms: [ship, vessel]}
+      vessel_class: {comment: "Capesize or Newcastlemax (Page Vessel Classes (Capesize & Newcastlemax)). Newcastlemax departures are tide-limited (Page Tide Window & Draft)."}
+      dwt: {comment: "Deadweight tonnage of the vessel, tonnes."}
+      product_code: {comment: "Product loaded (joins wmi_ref.dim_product)."}
+      customer_code: {comment: "Buyer of the cargo (joins wmi_ref.dim_customer)."}
+      cargo_t: {comment: "Nominated and loaded cargo, wmt."}
+      original_eta_ts: {comment: "ETA originally nominated, AWST."}
+      eta_ts: {comment: "ETA after any laycan deferral, AWST (actual arrival at anchorage)."}
+      laycan_deferral_days: {comment: "Days the laycan was pushed back by marketing because port cover was low, days."}
+      laycan_start_date: {comment: "Laycan window start (after any deferral)."}
+      laycan_end_date: {comment: "Laycan window end (after any deferral)."}
+      nor_ts: {comment: "Notice of Readiness tendered, AWST (Page Notice of Readiness).", synonyms: [NOR]}
+      berth_id: {comment: "Berth used: B1 (shiploader SL1) or B2 (shiploader SL2). Null while at anchor."}
+      berth_ts: {comment: "All fast at berth, AWST."}
+      load_start_ts: {comment: "Loading commenced, AWST."}
+      load_end_ts: {comment: "Loading completed, AWST. Laytime stops here."}
+      depart_ts: {comment: "Departed Port Calder, AWST (after the tide window for Newcastlemax)."}
+      port_stack_id: {comment: "Stack reclaimed onto the vessel (joins sc_port_stack)."}
+      status: {comment: "Departed, Loaded, Loading or At anchor at the as-of date."}
+      waiting_days: {comment: "Vessel Queue time: NOR to berth, days (to the as-of date if still waiting)."}
+      laytime_allowed_h: {comment: "Laytime allowed: cargo_t / 100,000 t per day x 24, hours (Page Laytime)."}
+      laytime_used_h: {comment: "Laytime used: load_end_ts minus (nor_ts + 6 h turn time), hours. Null until loading completes."}
+      demurrage_h: {comment: "Hours of laytime used beyond the allowance, hours. Null until loading completes."}
+      demurrage_usd: {comment: "Demurrage owed to the shipowner: demurrage_h / 24 x day rate, USD (Page Demurrage & Despatch).", synonyms: [demurrage]}
+      despatch_usd: {comment: "Despatch earned for laytime saved: hours saved / 24 x day rate x 50%, USD."}
+      demurrage_rate_usd_per_day: {comment: "Demurrage day rate for the vessel class, USD per day."}
+      production_date: {comment: "Production Day loading completed (null if not yet loaded)."}
+
+  wmi_supply_chain.sc_cargo_assay:
+    domain_tag: "Mining/Supply Chain"
+    source_system: Marine & Commercial System
+    landing_format: csv
+    grain: "One row per cargo per assay type (load port and discharge port)."
+    primary_key: [cargo_id, assay_type]
+    comment: "Synthetic data for the Westmarra Iron demo."
+    synonyms: [cargo assays, shipment quality, load port assay, discharge port assay, certificate of analysis]
+    expectations:
+      - {name: valid_key, expr: "cargo_id IS NOT NULL AND assay_type IS NOT NULL"}
+      - {name: sane_fe, expr: "fe_pct BETWEEN 50 AND 68"}
+      - {name: sane_sio2, expr: "sio2_pct BETWEEN 0 AND 10"}
+    columns:
+      cargo_id: {comment: "Cargo (joins sc_vessel_call and sc_cargo_settlement)."}
+      vessel_call_id: {comment: "Vessel call."}
+      assay_type: {comment: "'Load port (Port Calder, final)' or 'Discharge port (buyer, information only)'."}
+      assay_date: {comment: "Date of the assay result."}
+      laboratory: {comment: "Laboratory that performed the assay."}
+      moisture_pct: {comment: "Cargo moisture, % of wet mass."}
+      fe_pct: {comment: "Cargo Fe, % dry basis."}
+      sio2_pct: {comment: "Cargo SiO2, % dry basis. Penalties apply above the contract threshold on the load-port value."}
+      al2o3_pct: {comment: "Cargo Al2O3, % dry basis."}
+      p_pct: {comment: "Cargo P, % dry basis."}
+      loi_pct: {comment: "Cargo LOI, % dry basis."}
+
+  wmi_supply_chain.sc_cargo_settlement:
+    domain_tag: "Mining/Supply Chain"
+    source_system: Marine & Commercial System
+    landing_format: csv
+    grain: "One row per shipped cargo."
+    primary_key: [cargo_id]
+    comment: "Commercial settlement of each cargo on the load-port assay: index price, Fe adjustment, product premium, Penalties & Premiums for SiO2, Al2O3 and P above contract thresholds, gross and net revenue and Realised Price (CFR basis, USD per dmt). Value-in-Use & Penalties and Realised Price measures use this table. Synthetic data for the Westmarra Iron demo."
+    synonyms: [settlements, invoices, cargo revenue, penalties, realised price]
+    expectations:
+      - {name: valid_cargo, expr: "cargo_id IS NOT NULL"}
+      - {name: dry_le_wet, expr: "dry_t <= wet_t"}
+      - {name: non_negative_penalty, expr: "total_penalty_usd >= 0"}
+      - {name: net_le_gross, expr: "net_revenue_usd <= gross_revenue_usd"}
+    columns:
+      cargo_id: {comment: "Cargo (joins sc_vessel_call)."}
+      vessel_call_id: {comment: "Vessel call."}
+      customer_code: {comment: "Buyer (joins wmi_ref.dim_customer and sc_sales_contract)."}
+      product_code: {comment: "Product sold."}
+      settlement_date: {comment: "Date the cargo was priced (load-port assay date)."}
+      wet_t: {comment: "Cargo, wmt."}
+      dry_t: {comment: "Cargo, dmt (wet tonnes less moisture). Prices and penalties are per dmt."}
+      index_usd_per_dmt: {comment: "Iron Ore Price Index (CFR 62% Fe) on the settlement date, USD per dmt (synthetic index)."}
+      fe_adjustment_usd_per_dmt: {comment: "Fe grade adjustment: (cargo Fe - 62) x 1.40, USD per dmt."}
+      product_premium_usd_per_dmt: {comment: "Product premium or discount, USD per dmt (from dim_product)."}
+      sio2_threshold_pct: {comment: "SiO2 penalty threshold applied, % (customer contract, or product-specific threshold for BBF and WML)."}
+      al2o3_threshold_pct: {comment: "Al2O3 penalty threshold applied, %."}
+      p_threshold_pct: {comment: "P penalty threshold applied, %."}
+      penalty_sio2_usd: {comment: "Silica penalty: (SiO2 - threshold) x rate per 1% x dmt, USD. Zero at or below threshold."}
+      penalty_al2o3_usd: {comment: "Alumina penalty, USD."}
+      penalty_p_usd: {comment: "Phosphorus penalty: per 0.01% P above threshold x rate x dmt, USD."}
+      total_penalty_usd: {comment: "Total quality penalties, USD (Page Penalties & Premiums).", synonyms: [penalty, quality penalty]}
+      is_penalised: {comment: "True when any quality penalty applied."}
+      gross_revenue_usd: {comment: "Revenue before penalties: (index + Fe adjustment + premium) x dmt, USD."}
+      net_revenue_usd: {comment: "Revenue after penalties, USD."}
+      realised_price_usd_per_dmt: {comment: "Realised Price after penalties, USD per dmt, CFR basis (freight not deducted)."}
+
+  wmi_supply_chain.sc_sales_contract:
+    domain_tag: "Mining/Supply Chain"
+    source_system: Marine & Commercial System
+    landing_format: csv
+    grain: "One row per customer Sales Contract (2026)."
+    primary_key: [contract_id]
+    comment: "Sales Contract terms per customer: annual tonnage, assay basis (load-port assay final), laytime rate, NOR turn time, penalty thresholds, rates and reject limits for SiO2, Al2O3 and P, and the exclusion of consequential loss. Setouchi Steel Works has the tightest silica terms (3.00 USD per dmt per 1% above 4.5%). Synthetic data for the Westmarra Iron demo."
+    synonyms: [contracts, sales contracts, offtake agreements, penalty schedule]
+    expectations:
+      - {name: valid_contract, expr: "contract_id IS NOT NULL AND customer_code IS NOT NULL"}
+      - {name: reject_above_threshold, expr: "sio2_reject_pct > sio2_threshold_pct"}
+    columns:
+      contract_id: {comment: "Contract identifier WMI-<customer>-2026."}
+      customer_code: {comment: "Customer (joins wmi_ref.dim_customer)."}
+      products: {comment: "Comma-separated products covered."}
+      annual_tonnes_mt: {comment: "Annual contract tonnage, million wmt."}
+      assay_basis: {comment: "Which assay governs pricing and penalties (load-port assay at Port Calder is final; umpire within 30 days)."}
+      laytime_t_per_day: {comment: "Laytime loading rate, tonnes per day (Page Laytime)."}
+      nor_turn_time_h: {comment: "Turn time after NOR before laytime starts, hours."}
+      sio2_threshold_pct: {comment: "SiO2 level above which penalties apply, %."}
+      sio2_penalty_usd_per_dmt_per_pct: {comment: "SiO2 penalty rate, USD per dmt per 1% above threshold (pro rata)."}
+      sio2_reject_pct: {comment: "SiO2 level at which the buyer may reject the cargo, %."}
+      al2o3_threshold_pct: {comment: "Al2O3 penalty threshold, %."}
+      al2o3_penalty_usd_per_dmt_per_pct: {comment: "Al2O3 penalty rate, USD per dmt per 1% above threshold."}
+      al2o3_reject_pct: {comment: "Al2O3 reject limit, %."}
+      p_threshold_pct: {comment: "P penalty threshold, %."}
+      p_penalty_usd_per_dmt_per_001pct: {comment: "P penalty rate, USD per dmt per 0.01% above threshold."}
+      p_reject_pct: {comment: "P reject limit, %."}
+      consequential_loss: {comment: "Contract position on consequential loss (excluded: liability limited to the penalty schedule)."}
+      note: {comment: "Free-text note on the contract. Null when none."}
+
+  wmi_supply_chain.sc_market_price_daily:
+    domain_tag: "Mining/Supply Chain"
+    source_system: Marine & Commercial System
+    landing_format: csv
+    grain: "One row per day."
+    primary_key: [price_date]
+    comment: "Daily Iron Ore Price Index (CFR 62% Fe, synthetic Westmarra reference index) and Capesize freight rates from Port Calder to China, Japan and South Korea. Synthetic data for the Westmarra Iron demo."
+    synonyms: [prices, iron ore price, index, freight rates, Platts]
+    expectations:
+      - {name: valid_date, expr: "price_date IS NOT NULL"}
+      - {name: positive_index, expr: "index_usd_per_dmt > 0"}
+    columns:
+      price_date: {comment: "Price date."}
+      index_name: {comment: "Index name (synthetic, not a published benchmark)."}
+      index_usd_per_dmt: {comment: "Index price, USD per dmt CFR China, 62% Fe basis."}
+      freight_china_usd_per_wmt: {comment: "Freight Port Calder to China, USD per wmt."}
+      freight_japan_usd_per_wmt: {comment: "Freight Port Calder to Japan, USD per wmt."}
+      freight_korea_usd_per_wmt: {comment: "Freight Port Calder to South Korea, USD per wmt."}
+
+  wmi_supply_chain.sc_vessel_stem_forward:
+    domain_tag: "Mining/Supply Chain"
+    source_system: Marine & Commercial System
+    landing_format: csv
+    grain: "One row per nominated vessel due in the 14-day forward horizon."
+    primary_key: [vessel_call_id]
+    comment: "Forward Shipping Stem: vessels nominated to arrive after the as-of date, with product, customer, cargo and laycan. Demand side for the rail schedule scenarios and blend options. Synthetic data for the Westmarra Iron demo."
+    synonyms: [forward stem, shipping schedule, vessel lineup, line-up]
+    expectations:
+      - {name: valid_call, expr: "vessel_call_id IS NOT NULL"}
+      - {name: positive_cargo, expr: "cargo_t > 0"}
+    columns:
+      vessel_call_id: {comment: "Vessel call identifier."}
+      vessel_name: {comment: "Vessel name."}
+      vessel_class: {comment: "Capesize or Newcastlemax."}
+      product_code: {comment: "Product nominated."}
+      customer_code: {comment: "Buyer."}
+      cargo_t: {comment: "Nominated cargo, wmt."}
+      eta_ts: {comment: "Expected arrival, AWST."}
+      laycan_start_date: {comment: "Laycan start."}
+      laycan_end_date: {comment: "Laycan end."}
+
+# ================================================================== gold tables (PROPOSAL; main thread may adjust)
+gold_tables:
+  wmi_value_chain.gold_value_chain_daily:
+    domain_tag: "Mining"
+    grain: "One row per Production Day per value chain stage (per site for Mining and Processing; network-wide for Rail, Port unload and Shiploading)."
+    primary_key: [production_date, stage, site_code]
+    nullable_key_columns: [site_code]
+    comment: "End-to-end Value Chain Throughput by stage and Production Day: planned (Plan of Record), actual and capacity tonnes, utilisation, Plan Compliance and the change in the Inventory Buffer either side of the stage. is_binding_constraint flags the Supply Chain Bottleneck (Binding Constraint): the stage with the highest utilisation where the buffer upstream builds while the buffer downstream draws. Built from silver facts plus vc_stage_capacity_daily. Synthetic data for the Westmarra Iron demo."
+    synonyms: [value chain, mine to ship, bottleneck, supply chain throughput]
+    columns:
+      production_date: {comment: "Production Day (06:00 to 06:00 AWST)."}
+      stage: {comment: "Value chain stage: Mining, Processing, Rail, Port unload, Shiploading."}
+      stage_order: {comment: "Stage order along the chain, 1 (Mining) to 5 (Shiploading)."}
+      site_code: {comment: "Site for Mining and Processing rows; null for network-wide stages."}
+      planned_t: {comment: "Planned tonnes for the stage from the Plan of Record (24h IOP Rev A), wmt."}
+      actual_t: {comment: "Actual tonnes through the stage, wmt (ROM mined, plant product, railed, dumped, shipped)."}
+      capacity_t: {comment: "Available capacity of the stage for the day, wmt (from vc_stage_capacity_daily)."}
+      utilisation_pct: {comment: "actual_t / capacity_t x 100, % (Page Capacity vs Throughput)."}
+      plan_compliance_pct: {comment: "Plan Compliance: actual_t / planned_t x 100, capped at 100, %."}
+      upstream_buffer_change_t: {comment: "Change in the Inventory Buffer immediately upstream of the stage over the day (ROM Pad, Mine Product Stockpile or port stockyard), wmt. Positive means building."}
+      downstream_buffer_change_t: {comment: "Change in the Inventory Buffer immediately downstream of the stage over the day, wmt. Negative means drawing down."}
+      is_binding_constraint: {comment: "True for the stage that was the Supply Chain Bottleneck (Binding Constraint) on the day."}
+
+  wmi_planning.gold_plan_vs_actual_daily:
+    domain_tag: "Mining"
+    grain: "One row per Production Day per stage per site per metric, against the Plan of Record."
+    primary_key: [production_date, stage, site_code, metric]
+    nullable_key_columns: [site_code]
+    comment: "24h Integrated Operations Plan (IOP) versus actual by stage, site and metric: planned values parsed from the Plan of Record PDF (Rev A) set against actuals from the silver facts. Plan Compliance and Plan Bias (Plan Optimism) measures use this table. Synthetic data for the Westmarra Iron demo."
+    synonyms: [plan vs actual, IOP compliance, plan attainment, short term plan performance]
+    columns:
+      production_date: {comment: "Production Day."}
+      plan_id: {comment: "Plan of Record the planned value comes from (IOP-YYYYMMDD-RevA)."}
+      stage: {comment: "Stage: Mining, Processing, Rail, Port unload, Shipping."}
+      site_code: {comment: "Site for site-level metrics; null for network-wide metrics."}
+      metric: {comment: "Metric name, e.g. ROM tonnes, Plant product tonnes, Trains loaded, Railed tonnes, Dumps, Shipped tonnes."}
+      planned_value: {comment: "Planned value from the Plan of Record, in unit."}
+      actual_value: {comment: "Actual value, in unit."}
+      unit: {comment: "Unit of planned_value and actual_value (wmt, trains, dumps)."}
+      compliance_pct: {comment: "Plan Compliance: actual_value / planned_value x 100, capped at 100, %. Null when nothing was planned."}

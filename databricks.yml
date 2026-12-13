@@ -1,0 +1,35 @@
+bundle:
+  name: westmarra-iron-ore
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog:
+    description: Unity Catalog catalog the demo builds into
+    default: main
+  extraction_model:
+    description: FMAPI model used by ai_query to extract the 24h plan PDFs
+    default: databricks-claude-sonnet-4-5
+
+targets:
+  dev:
+    default: true
+    workspace:
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}
+
+sync:
+  # generated at build time and git-ignored, but the bundle must upload them
+  include:
+    - pipelines/src/ops/*.sql
+    - jobs/warmup_config.json
+  exclude:
+    - output/**
+    - docs/**
+    - sim/**
+    - verify/**
+    - pages/**
+    - dashboards/**
+    - setup/**
+    - "**/__pycache__/**"
+    - "*.parquet"

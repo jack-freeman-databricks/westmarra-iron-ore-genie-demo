@@ -1,0 +1,35 @@
+resources:
+  pipelines:
+    wmi_ops_pipeline:
+      name: westmarra-ops-pipeline
+      catalog: ${var.catalog}
+      schema: wmi_raw
+      serverless: true
+      photon: true
+      channel: CURRENT
+      continuous: false
+      libraries:
+        - glob:
+            include: ../pipelines/src/ops/**
+      tags:
+        demo: westmarra-iron-ore
+      configuration:
+        catalog: ${var.catalog}
+        pipelines.numUpdateRetryAttempts: "0"
+    wmi_planning_pipeline:
+      name: westmarra-planning-pipeline
+      catalog: ${var.catalog}
+      schema: wmi_raw
+      serverless: true
+      photon: true
+      channel: CURRENT
+      continuous: false
+      configuration:
+        catalog: ${var.catalog}
+        extraction_model: ${var.extraction_model}
+        pipelines.numUpdateRetryAttempts: "0"
+      libraries:
+        - glob:
+            include: ../pipelines/src/planning/**
+      tags:
+        demo: westmarra-iron-ore

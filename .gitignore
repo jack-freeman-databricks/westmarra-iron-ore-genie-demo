@@ -1,0 +1,20 @@
+# deployment-specific config and caches
+deploy.yaml
+output/
+.databricks/
+__pycache__/
+*.pyc
+.DS_Store
+# generated at build time
+pipelines/src/ops/00_bronze.sql
+pipelines/src/ops/10_silver_*.sql
+semantic/yaml/
+dashboards/json/
+jobs/warmup_config.json
+docs/drive_manifest.json
+docs/volume/
+DEMO_GUIDE.md
+VERIFICATION.md
+# internal working notes
+PLAN.md
+RUNBOOK.md

@@ -1,0 +1,14 @@
+# Copy to deploy.yaml (git-ignored) and edit. Any value can also be set as an environment variable WMI_<KEY>.
+profile: DEFAULT                     # Databricks CLI profile of the target workspace (databricks auth login --profile ...)
+catalog: main                        # Unity Catalog catalog to build into (you need CREATE SCHEMA on it)
+warehouse_id: ""                     # SQL warehouse for builds, metric views, Genie Agents and dashboards; blank = first serverless warehouse
+account_id: ""                       # Databricks account UUID (Pages link external URLs with the account as scope)
+workspace_folder: westmarra-iron-ore # folder under your workspace home for Genie Agents, dashboards and queries
+extraction_model: databricks-claude-sonnet-4-5   # FMAPI model used by ai_query to extract the 24h plan PDFs (must support batch inference)
+domain:                              # UC Discover domain + subdomains the demo populates (setup/create_domains.py, or create them in the UI)
+  name: Mining
+  subdomains: [Geology, Mining Operations, Processing, Supply Chain]
+google_drive:                        # optional: publish the Drive documents (needs gcloud ADC with Drive scope)
+  enabled: true
+  root_folder: Westmarra Iron (demo)
+  quota_project: ""                  # optional GCP project for the x-goog-user-project header

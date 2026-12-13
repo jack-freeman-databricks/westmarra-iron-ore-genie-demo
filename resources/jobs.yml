@@ -1,0 +1,20 @@
+resources:
+  jobs:
+    wmi_snippet_warmup:
+      name: westmarra-snippet-warmup
+      description: Weekly warm-up for the Genie Ontology snippet miner. Asks every Westmarra Genie Agent its sample questions and runs the saved queries.
+      tags:
+        demo: westmarra-iron-ore
+      schedule:
+        quartz_cron_expression: "0 0 7 ? * MON"
+        timezone_id: Australia/Perth
+        pause_status: PAUSED
+      tasks:
+        - task_key: warmup
+          notebook_task:
+            notebook_path: ../jobs/snippet_warmup.py
+          environment_key: default
+      environments:
+        - environment_key: default
+          spec:
+            client: "3"
