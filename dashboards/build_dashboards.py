@@ -18,6 +18,12 @@ DASH_DIR = f"{C.USER_DIR}/dashboards"
 REG = ROOT / "output" / "registry_dashboards.json"
 PREFIX = "Westmarra Iron · "
 
+# Usage tracking (dbdemos-tracker): an invisible image at the bottom of each dashboard's first page counts views.
+# See "Data collection" in the README; remove this widget to turn it off.
+TRACKER_ID = "westmarra-iron-mine-to-ship-supply-chain-on-genie-one-68f8"
+TRACKING_PIXEL = ("![](https://ppxrzfxige.execute-api.us-west-2.amazonaws.com/v1/analytics?category=dashboard&event=VIEW"
+                  f"&version=1&demo_name={TRACKER_ID}&path=/_dbdemos/dashboard/{TRACKER_ID})")
+
 # ------------------------------------------------------------------ formats + theme
 PCT = {"type": "number-percent", "decimalPlaces": {"type": "max", "places": 1}}
 USD = {"type": "number-currency", "currencyCode": "USD", "abbreviation": "compact", "decimalPlaces": {"type": "max", "places": 2}}
@@ -182,6 +188,8 @@ def filter_widget(kind, field, bindings, title, idx, w=4, h=2):
 
 
 def dashboard(datasets: dict, page: Page, filters: list):
+    page.newline()
+    page.text([TRACKING_PIXEL], w=12, h=1)     # usage tracking pixel, last widget on the first page
     fp = Page("filters", "Filters")
     for i, (kind, field, binds, title) in enumerate(filters):
         wdg, w, h = filter_widget(kind, field, binds, title, i + 1)

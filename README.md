@@ -181,4 +181,8 @@ This removes the agents, dashboards, queries, Pages, pipelines, job and schemas 
 - Some of the features used here (Genie Ontology, content search over volumes, the Pages and wikis APIs) are in preview and may change.
 - Everything is synthetic. Westmarra Iron, its sites, people, customers and vessels are fictional.
 
+## Data collection
+
+To improve users' experience and this asset's quality, the AI/BI dashboards capture views (an invisible image at the bottom of their first page). This information is captured for product improvement only, not for marketing purposes, and doesn't contain PII: the email of Databricks users is hashed, and nobody else's is sent. By using this asset, you consent to this data collection. If you wish to disable it, delete the tracking image widget from the dashboard, or remove the tracking widget (`TRACKING_PIXEL`) from `dashboards/build_dashboards.py` before you build.
+
 This is a personal demo project. It is not an official Databricks product and is not supported by Databricks.
